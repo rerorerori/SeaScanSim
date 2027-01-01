@@ -1,0 +1,181 @@
+# SeaScanSim
+
+**A sidescan sonar simulator for underwater robotics and machine learning.** You give it a depth map, a map of seabed classes and a
+vehicle track. It returns port and starboard sonar records, with a class label, a shadow flag and a ground position for every pixel.
+Python, NumPy and PyTorch; runs on a processor or a graphics card.
+
+![Depth map, simulated sidescan record and labels](assets/cover.png)
+
+*Simulator output. The scene is invented; [examples/cover_image.py](examples/cover_image.py) draws it again.*
+
+> **Beta, research software.** SeaScanSim is not a validated model of any instrument, and its output is not calibrated target strength.
+> See [Validation](#validation) and [Known limitations](#known-limitations) before you rely on it.
+
+## Installation
+
+Python 3.10 or newer.
+
+```bash
+git clone https://github.com/rerorerori/SeaScanSim.git
+cd SeaScanSim
+pip install ".[examples]"
+```
+
+Without a graphics card on Linux, install the smaller processor version of PyTorch first:
+`pip install torch --index-url https://download.pytorch.org/whl/cpu`.
+
+## Quick start
+
+```bash
+python examples/quickstart.py
+```
+
+This writes `quickstart.png` and `quickstart.npz`. The same in your own code:
+
+```python
+import numpy as np
+from seascansim import Scene, Simulator, Trajectory, World
+
+# 1. the ground: elevation in metres (positive upwards) and a class for every cell; north is up
+depth = -30 + 2 * np.sin(np.arange(300) / 20)[None] * np.ones((300, 1))
+classes = np.zeros((300, 300), np.uint8)          # 0 sand, 1 mixed, 2 rock, 3 mud, 255 unknown
+classes[:, 150:] = 2                              # rock in the eastern half
+world = World(depth, classes, cell_m=1.0, x0=0.0, y1=300.0)
+
+# 2. the vehicle: 100 pings northwards, 10 m above the bottom
+y = np.arange(100) * 0.3 + 50
+track = Trajectory.above_bottom(world, np.full(100, 120.0), y, altitude=10.0, heading=0.0, ping_s=0.14)
+
+# 3. the sonar. What a data sheet leaves open has no silent default: you choose it
+sonar = Simulator("klein_3000h_445", alternative=("pulse_us",), snr_db=40.0, tvg="full", max_range_m=75.0, engine="fast")
+
+image = sonar.simulate(Scene(world), track, seed=1, terrain_seed=1)
+```
+
+| Output | Shape | Meaning |
+|---|---|---|
+| `image.db`, `image.amplitude` | pings × 2 × samples | record in dB, and as amplitude; side 0 is port, 1 starboard |
+| `image.label` | pings × 2 × samples | class that returned most of the echo; 255 in water and shadow |
+| `image.shadow` | pings × 2 × samples | true where the sonar sees no ground |
+| `image.x`, `image.y` | pings × 2 × samples | position on the ground, in metres of the map |
+| `image.slant_range` | samples | slant range in metres |
+| `image.expected_power` | pings × 2 × samples | mean echo before speckle and noise |
+| `image.meta["assumptions"]` | list | every assumed value this run used |
+
+Keep `terrain_seed` and change `seed` to pass over the same ground again with new speckle.
+
+## Examples
+
+All of them run without any download. Times were measured on a laptop processor that had other work to do.
+
+| Script | Shows | Time |
+|---|---|---|
+| [quickstart.py](examples/quickstart.py) | first image with labels | 30 s |
+| [flat_seabed.py](examples/flat_seabed.py) | flat sand against the closed-form echo | 15 s |
+| [rocky_terrain.py](examples/rocky_terrain.py) | rock outcrops and their shadows | 30 s |
+| [sand_ripples.py](examples/sand_ripples.py) | ripples seen across and along their crests | 30 s |
+| [acoustic_shadows.py](examples/acoustic_shadows.py) | objects of known height, shadow length against geometry | 20 s |
+| [own_bathymetry.py](examples/own_bathymetry.py) | your own depth map (ESRI ASCII grid, GeoTIFF, `.npz`) | 20 s |
+| [vehicle_motion.py](examples/vehicle_motion.py) | weaving, yaw, pitch and roll | 50 s |
+| [segmentation_dataset.py](examples/segmentation_dataset.py) | labelled lines with randomly drawn sonar and ground | about 7 min per line |
+| [xtf_export.py](examples/xtf_export.py) | saving as XTF and reading it back | 15 s |
+
+![Objects of 1, 2 and 2.5 m height and their shadows](assets/acoustic_shadows.png)
+
+## Physical model
+
+For every ping the seabed is walked outwards along a fan of directions inside the horizontal beam. Each visible patch of ground returns
+
+`class level × cos(incidence)^n × area × horizontal beam² × vertical beam² × r⁻⁴ × absorption`
+
+into its slant-range cell. The sum is the mean power of a complex Gaussian signal, which gives the speckle. It then passes the pulse
+response (tone burst or chirp with matched filter), receiver noise, time-varying gain and number format. Image, shadow, label and
+position come from the same sum, so they always belong together.
+
+| Part | Basis |
+|---|---|
+| Shadows, first return, attitude, lever arm | geometry |
+| Absorption, sound speed | Francois & Garrison (1982), Mackenzie (1981) |
+| Angle dependence | Lambert's law, **assumed**; the exponent can be changed |
+| Echo level of each class | round numbers, **assumed**; give your own with `Scattering` |
+| Rock and sand relief finer than the map | published roughness spectra; amplitudes partly fitted to one survey |
+| Sonar settings | data sheets where known; everything else has to be named |
+
+Details and the list of assumptions: [docs/ENGINE.md](docs/ENGINE.md), [docs/DEVICES.md](docs/DEVICES.md).
+
+## Processor and graphics card
+
+```python
+sonar = Simulator("klein_3000h_445", alternative=("pulse_us",), snr_db=40.0, engine="fast")
+image = sonar.simulate(scene, track, device="cuda")          # or device="cpu"
+```
+
+`engine="reference"` (the default) is the plain implementation; `engine="fast"` works in batches and is meant for graphics cards. Echo,
+labels and shadows of the two agree to rounding. The speckle pattern of a given seed differs between them.
+
+## Synthetic training data
+
+```bash
+python examples/segmentation_dataset.py my_data 10 4         # 10 random sonars, 4 lines each
+python examples/segmentation_dataset.py try 1 1 16          # one short line as a first try
+```
+
+Without a graphics card a line of 256 pings takes about seven minutes, so the first command is an overnight-size job there.
+Every `.npz` file holds the image, label, shadow, ground coordinates and all drawn settings. Split by survey, never by tiles of one line.
+Rock is easier to recognise in these data than in recordings we looked at, and we do not claim that they improve a network on real
+data. Always test on real labels.
+
+## XTF export
+
+```python
+from seascansim.xtf import write_xtf
+
+write_xtf("line.xtf", image, track, sound_speed_m_s=1500.0, frequency_khz=445.0, origin_lat_lon=(30.0, -40.0))
+```
+
+Without `origin_lat_lon` the positions are local metres, which some programs misread as degrees. The files were read back with the
+independent library [pyxtf](https://github.com/oysstu/pyxtf); they have not been tried in commercial sonar software.
+
+## Validation
+
+What the tests in this repository show, and you can repeat with `pytest`:
+
+| Check | Result |
+|---|---|
+| Mean echo of flat ground against the closed form, 14–75 m | within 0.001 dB (`examples/flat_seabed.py`) |
+| End of the shadow of a 2 m wall at 25 m range | 31.7 m; geometry gives 31.9 m (`examples/acoustic_shadows.py`, 0.25 m cells) |
+| Speckle of one look | exponential power, correlation as the pulse demands |
+| Mirrored, turned, shifted and doubled scenes | the echo changes as it must, in both engines |
+| Reference engine against fast engine | echo, labels and shadows equal to rounding |
+
+These tests show that the equations are computed correctly. They do not show that the equations describe your sonar. `presets.calibrated`
+was fitted to recordings of one towed 445 kHz sonar, and compared only with areas used in its development. **No independent test
+against recordings has been passed.** More in [docs/VALIDATION.md](docs/VALIDATION.md).
+
+## Known limitations
+
+- Not modelled: multipath, surface and volume echo, refraction, penetration into the seabed, saturation, absolute source level.
+- Class levels are assumptions. On a real seabed rock can be darker than sand.
+- Rock is smoother than real rock below about 1 m.
+- If a map has any rock or mixed cell, or a sediment slope above zero, the whole map is smoothed by 2.5 m to make room for random
+  relief. Mark boulders, walls and wrecks with `world.with_objects(mask)`; they then keep their shape. The engine warns otherwise.
+- The moving near-field beam is experimental and needs many rays; the engine warns when there are too few.
+- `mode="legacy_v4"` repeats an older engine. Its rock brightness varies at random from cell to cell; do not train networks on it.
+
+## Tests
+
+```bash
+pip install ".[test]"
+pytest tests/quick          # about a minute
+pytest                      # everything, 20 to 40 minutes on a processor
+```
+
+## Citation
+
+Use the "Cite this repository" button or [CITATION.cff](CITATION.cff). There is no paper yet.
+
+## License
+
+[MIT](LICENSE). The repository contains no survey data. Some effective values in `presets.py` and the `klein_3000h_445` profile were
+estimated from *BenthiCat – Raw* (H. Rajani, 2026, [doi:10.7910/DVN/UMABNT](https://doi.org/10.7910/DVN/UMABNT), CC BY 4.0). Product names
+belong to their owners; the project is not connected with any sonar maker.

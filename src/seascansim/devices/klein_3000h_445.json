@@ -1,0 +1,24 @@
+{
+ "name": "Klein System 3000H, 445 kHz channel",
+ "support": "calibrated in part",
+ "note": "Level curve, noise and ping gain were fitted to one processed survey. They hide source level, beam pattern and time-varying gain.",
+ "values": {
+  "frequency_khz": {"value": 445.0, "status": "documented", "source": "System 3000H data sheet, p. 2"},
+  "beam_deg": {"value": 0.21, "status": "documented", "source": "System 3000H data sheet, p. 2"},
+  "vertical_beam_deg": {"value": 40.0, "status": "documented", "source": "System 3000H data sheet, p. 2"},
+  "tilt_deg": {"value": 15.0, "status": "documented", "source": "description of the survey data set, table 1"},
+  "max_range_m": {"value": 100.0, "status": "measured", "source": "file headers (75 and 100 m used)"},
+  "samples": {"value": 1024, "status": "measured", "source": "exported files; the native count is unknown"},
+  "pulse_us": {"value": null, "status": "unknown", "source": "data sheet gives only the range 25-400 us"},
+  "tvg": {"value": null, "status": "unknown", "source": "not identifiable from the exported files"},
+  "source_level_db": {"value": null, "status": "unknown", "source": ""},
+  "reference": {"value": "REF_100", "status": "fitted", "source": "development lines of one survey"},
+  "receiver_sigma": {"value": 0.283, "status": "fitted", "source": "development lines of one survey"},
+  "noise_margin_db": {"value": 6.0, "status": "fitted", "source": "development lines of one survey"},
+  "ping_gain": {"value": "KLEIN_FIT", "status": "fitted", "source": "development lines of one survey; cause not modelled"}
+ },
+ "alternatives": {
+  "pulse_us": {"value": 50.0, "status": "assumed", "source": "inside the 25-400 us range of the data sheet; the survey setting is unknown"},
+  "snr_db": {"value": 50.9, "status": "assumed", "source": "darkest areas of 26 development lines; an upper bound for everything that fills dark ground, not the electronic noise. Flat sand, 45 deg, 50 m, 50 us pulse; power ratio after the receive filter"}
+ }
+}

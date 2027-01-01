@@ -1,0 +1,15 @@
+{
+ "name": "Settings of the frozen v4 simulator (Klein 3000H, 445 kHz)",
+ "support": "calibrated in part",
+ "note": "Kept to reproduce earlier results. Differs from the data sheet: the horizontal beam is 0.30 instead of 0.21 degrees.",
+ "values": {
+  "frequency_khz": {"value": 445.0, "status": "documented", "source": "System 3000H data sheet, p. 2"},
+  "beam_deg": {"value": 0.3, "status": "assumed", "source": "v4"},
+  "max_range_m": {"value": 100.0, "status": "measured", "source": "file headers"},
+  "samples": {"value": 1024, "status": "measured", "source": "exported files"},
+  "reference": {"value": "REF_100", "status": "fitted", "source": "v4"},
+  "receiver_sigma": {"value": 0.283, "status": "fitted", "source": "v4"},
+  "noise_margin_db": {"value": 6.0, "status": "fitted", "source": "v4"},
+  "ping_gain": {"value": "KLEIN_FIT", "status": "fitted", "source": "v4"}
+ }
+}

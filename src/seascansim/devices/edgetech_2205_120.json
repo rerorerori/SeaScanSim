@@ -1,0 +1,31 @@
+{
+ "name": "EdgeTech 2205, 120 kHz channel",
+ "support": "configurable",
+ "note": "Works with the physics engine only. No level curve exists, so legacy_v4 refuses it. Beam widths of this channel are not known.",
+ "values": {
+  "frequency_khz": {"value": 120.0, "status": "documented", "source": "header of a public JSF recording of this system; 114-126 kHz"},
+  "bandwidth_khz": {"value": 12.0, "status": "documented", "source": "header of a public JSF recording of this system"},
+  "pulse_us": {"value": 8300.0, "status": "documented", "source": "header of a public JSF recording of this system, pulse table (the ping header is truncated to 8 ms)"},
+  "sample_us": {"value": 46.08, "status": "documented", "source": "header of a public JSF recording of this system"},
+  "samples": {"value": 5796, "status": "documented", "source": "header of a public JSF recording of this system"},
+  "number_format": {"value": "block", "status": "documented", "source": "JSF message 80: 16-bit integers with a binary scale per ping"},
+  "bits": {"value": 16, "status": "documented", "source": "JSF message 80"},
+  "max_range_m": {"value": 194.0, "status": "measured", "source": "samples times interval at 1451 m/s"},
+  "beam_deg": {"value": null, "status": "unknown", "source": "data sheet at hand does not give it for 120 kHz"},
+  "vertical_beam_deg": {"value": null, "status": "unknown", "source": ""},
+  "tilt_deg": {"value": null, "status": "unknown", "source": ""},
+  "window": {"value": null, "status": "unknown", "source": "receive filter not documented"},
+  "tvg": {"value": null, "status": "unknown", "source": ""},
+  "source_level_db": {"value": null, "status": "unknown", "source": ""},
+  "reference": {"value": null, "status": "unknown", "source": ""},
+  "receiver_sigma": {"value": null, "status": "unknown", "source": ""},
+  "noise_margin_db": {"value": null, "status": "unknown", "source": ""},
+  "ping_gain": {"value": null, "status": "unknown", "source": ""}
+ },
+ "alternatives": {
+  "beam_deg": {"value": 0.7, "status": "assumed", "source": "typical of related systems, not this unit"},
+  "vertical_beam_deg": {"value": 50.0, "status": "assumed", "source": "typical of related systems, not this unit"},
+  "tilt_deg": {"value": 20.0, "status": "assumed", "source": "common mounting angle, not this unit"},
+  "window": {"value": "hann", "status": "assumed", "source": "common choice, not the known window of the maker"}
+ }
+}

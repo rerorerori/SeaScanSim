@@ -1,0 +1,22 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.idea/
+.vscode/
+.DS_Store
+# what the examples write
+/*.png
+/*.npz
+/*.xtf
+/example_map.asc
+# recordings never belong here
+*.jsf
+*.sdf
+*.xtf
+.env

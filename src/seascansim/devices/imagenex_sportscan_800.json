@@ -1,0 +1,23 @@
+{
+ "name": "Imagenex SportScan, 800 kHz channel",
+ "support": "documented",
+ "note": "Experimental. No recording of this sonar has been compared with the simulator. Echo levels are not available.",
+ "values": {
+  "frequency_khz": {"value": 800.0, "status": "documented", "source": "SportScan manual, hardware table"},
+  "beam_deg": {"value": 0.7, "status": "documented", "source": "SportScan manual, hardware table"},
+  "vertical_beam_deg": {"value": 30.0, "status": "documented", "source": "SportScan manual, hardware table"},
+  "tilt_deg": {"value": 20.0, "status": "documented", "source": "SportScan manual, hardware table"},
+  "max_range_m": {"value": 30.0, "status": "documented", "source": "one of the range scales 15, 30, 60, 90, 120 m"},
+  "samples": {"value": 250, "status": "documented", "source": "SportScan manual, per side, version 7 hardware"},
+  "pulse_us": {"value": null, "status": "unknown", "source": "manual: 0-255 us, 100 us typical"},
+  "tvg": {"value": null, "status": "unknown", "source": ""},
+  "source_level_db": {"value": null, "status": "unknown", "source": ""},
+  "reference": {"value": null, "status": "unknown", "source": ""},
+  "receiver_sigma": {"value": null, "status": "unknown", "source": ""},
+  "noise_margin_db": {"value": null, "status": "unknown", "source": ""},
+  "ping_gain": {"value": null, "status": "unknown", "source": ""}
+ },
+ "alternatives": {
+  "beam_deg": {"value": 3.0, "status": "documented", "source": "Burguera & Bonin-Font 2020, table 1; contradicts the maker"}
+ }
+}
