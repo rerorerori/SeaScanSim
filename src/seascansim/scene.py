@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from ._check import number
 from .config import MIXED, MUD, ROCK, SEDIMENT, UNKNOWN, Seabed
 from .simulate import World
 from .water import Water
@@ -19,11 +20,18 @@ class Scattering:
     level_db: tuple = ((SEDIMENT, 0.0), (MIXED, 3.0), (ROCK, 8.0), (MUD, -7.0), (UNKNOWN, 0.0))
     exponent: float = 2.0
 
+    def __post_init__(self):
+        number(self, "exponent", 0)
+        levels = dict(self.level_db)
+        if set(levels) != {SEDIMENT, MIXED, ROCK, MUD, UNKNOWN} or not np.isfinite(list(levels.values())).all():
+            raise ValueError("level_db needs one finite level for each of the classes 0, 1, 2, 3 and 255")
+
 
 @dataclass
 class Scene:
     """The physics engine takes relief from seabed (rock, sediment, ripples, mixed ground) and levels from scattering.
-    It ignores the fitted parts of seabed: rock_gamma_shape, mud_offset_db and texture_db belong to legacy_v4.
+    It ignores the fitted parts of seabed: rock_gamma_shape, mud_offset_db and texture_db belong to legacy_v4,
+    which in turn ignores map_detail.
     """
     world: World
     seabed: Seabed = field(default_factory=Seabed)
@@ -34,6 +42,8 @@ class Scene:
     def __post_init__(self):
         if self.sound_speed is not None and not (np.isfinite(self.sound_speed) and self.sound_speed > 0):
             raise ValueError("sound_speed must be positive")
+        for name, low, high in (("temperature_c", -5, 50), ("salinity", 0, 100), ("depth_m", 0, 11000), ("ph", 0, 14)):
+            number(self.water, name, low, high)                   # here, because water.py is frozen with legacy_v4
 
     def speed(self):
         return self.water.sound_speed() if self.sound_speed is None else self.sound_speed
@@ -114,6 +124,8 @@ class Trajectory:
             setattr(self, k, v)
         if n < 1 or (np.diff(self.t) <= 0).any():
             raise ValueError("ping times must increase")
+        if abs(self.pitch).max() > 80:
+            raise ValueError("pitch beyond 80 degrees: a sonar that points up or down the water column has no side view")
 
     def __len__(self):
         return len(self.t)

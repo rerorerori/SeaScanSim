@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from seascansim import MUD, ROCK, SEDIMENT, Scene, Simulator, Trajectory, World
+from seascansim import MUD, ROCK, SEDIMENT, Beam, Instrument, Receiver, Recording, Scene, Simulator, Trajectory, World, waveform
 from seascansim.xtf import to_lat_lon, write_xtf
 
 xt = pytest.importorskip("pyxtf")
@@ -64,3 +64,16 @@ def test_degrees_agree_with_a_geodesic_library():
 def test_bad_origin_is_refused():
     with pytest.raises(ValueError):
         to_lat_lon(0.0, 0.0, (95.0, 0.0))
+
+
+@pytest.mark.parametrize("engine", ["reference", "fast"])
+def test_sensor_fields_hold_the_sonar_and_not_the_navigation_point(engine, tmp_path):
+    w = World(np.full((100, 100), -30.0, "f4"), np.zeros((100, 100), "u1"), 1.0, 0.0, 100.0)
+    n = np.arange(4.0)
+    tr = Trajectory(n * .15, 50 + n * .1, 50 + 0 * n, -20 + 0 * n, 90 + 0 * n)                     # eastwards, level
+    ins = Instrument("x", waveform.ToneBurst(445e3, 1e-4), Beam(0.5, 50.0, 20.0), Receiver(None), Recording(samples=200, max_range_m=40.0), (1.0, 0.5, 2.0))
+    im = Simulator(ins, engine=engine).simulate(Scene(w), tr)
+    write_xtf(tmp_path / "s.xtf", im, tr, 1500.0, 445.0)
+    p = xt.xtf_read(str(tmp_path / "s.xtf"))[1][xt.XTFHeaderType.sonar][0]
+    assert (p.SensorXcoordinate, p.SensorYcoordinate) == pytest.approx((51.0, 49.5)) and (p.ShipXcoordinate, p.ShipYcoordinate) == pytest.approx((50, 50))
+    assert p.SensorDepth == pytest.approx(22) and p.SensorPrimaryAltitude == pytest.approx(8, abs=.01)

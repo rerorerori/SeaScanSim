@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 import torch
 
+from ._check import number
 from .surface import _complement, _field
 
 
@@ -19,8 +20,9 @@ class RockFine:
     below_m: float = 3.0
 
     def __post_init__(self):
-        if not self.below_m > 0:
-            raise ValueError("below_m must be positive")
+        number(self, "at_db")
+        number(self, "slope")
+        number(self, "below_m", above=0)
 
     def tiles(self, seed, outer_m, terrain):
         """Long and short part of the rock relief of this terrain; with equal strengths they add up to it."""

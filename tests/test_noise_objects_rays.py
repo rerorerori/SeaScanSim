@@ -81,10 +81,13 @@ def test_object_keeps_height_and_shadow(engine, wall):
     expected = np.hypot(far, 12)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        im = ss.Simulator(instrument(snr_db=None), engine=engine).simulate(ss.Scene(marked, ss.Seabed(sediment_slope_deg=2.0)), track(4), 0, 0, "cpu")
-    assert end_of_shadow(im) == pytest.approx(expected, rel=0.05)
+        run = lambda w, **bed: ss.Simulator(instrument(snr_db=None), engine=engine).simulate(
+            ss.Scene(w, ss.Seabed(sediment_slope_deg=2.0, **bed)), track(4), 0, 0, "cpu")
+        for how in (dict(), dict(map_detail="replace")):
+            assert end_of_shadow(run(marked, **how)) == pytest.approx(expected, rel=0.05)
+        assert end_of_shadow(run(w)) == pytest.approx(expected, rel=0.05)         # by default the map keeps it unmarked too
     with pytest.warns(UserWarning, match="with_objects"):
-        lost = ss.Simulator(instrument(snr_db=None), engine=engine).simulate(ss.Scene(w, ss.Seabed(sediment_slope_deg=2.0)), track(4), 0, 0, "cpu")
+        lost = run(w, map_detail="replace")
     assert end_of_shadow(lost) < 0.9 * expected
 
 

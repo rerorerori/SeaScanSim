@@ -25,6 +25,7 @@ def test_output_is_unchanged():
     from which the reference file was made. On the same machine they were identical.
     Linux rounds differently: 2 of 3072 values differed by more than 0.01 dB, the largest by 0.03 dB."""
     import numpy as np
+    assert seascansim.Seabed().map_detail == "keep"                # the reference was made with "replace": the old engine ignores it
     world = seascansim.demo_world(300, seed=3)
     out = seascansim.simulate(world, *seascansim.demo_track(world, pings=6))
     want = np.load(Path(__file__).with_name("legacy_v4_reference.npz"))

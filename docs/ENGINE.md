@@ -15,7 +15,8 @@
 For every ping, side and one of `Numerics.rays` directions (15 by default) across the horizontal main lobe, the ground is walked outwards. A visible patch returns
 `level(class) * cos(incidence)^n * area * beam^2 * r^-4 * absorption` into its slant-range cell. The sum is the variance of a complex
 Gaussian signal; it passes through the pulse response, envelope detection, optional averaging, time-varying gain and number format.
-Image, shadow map, labels and ground positions come from the same sum.
+Shadow map, labels and ground positions come from the same sum as the mean echo, before pulse, noise and range ambiguity.
+A patch that crosses a border returns the mean power of both classes, but is counted for the class at its centre.
 
 | Part | Basis | Status |
 |---|---|---|
@@ -30,8 +31,11 @@ Image, shadow map, labels and ground positions come from the same sum.
 | Noise | `snr_db`, to be given by the user; 50.9 dB is offered for the Klein profile | **assumed**: upper bound from the darkest areas, not measured noise |
 | Rock and sediment relief | Olson et al. 2016 (rock), Olson & Hansen 2022 (sediment) | amplitudes partly fitted on one survey |
 
-As soon as random relief is used anywhere (one rock or mixed cell on the map is enough, or a sediment slope above zero), the **whole** map
-is first smoothed by 2.5 m, sand included, because the relief fills in that band. Small objects in the map are blurred by this; set `sediment_slope_deg=0` and avoid rock classes around targets.
+Random relief is added to rock and mixed cells, to every cell if the sediment slope is above zero, and to sand if it has ripples. By default
+(`map_detail="keep"`) the map itself stays as it is, and the relief gets only what the map cells cannot show: every wave is reduced by what
+bilinear cells already hold. With `map_detail="replace"` the map is first smoothed by 2.5 m and the whole relief fills in that band. Ground without relief keeps the map exactly. Inside an area with relief the
+smoothing w grows from 0 at the edge to 1 at 5 m; the part of the relief that the map could show is scaled by sqrt(w (2 - w)), so that map
+and relief together keep their variance. "keep" is w = 0 everywhere. Objects in smoothed ground are lowered: mark them with `with_objects`.
 
 Not modelled: vehicle motion inside a ping, refraction, multipath, surface and volume echo, penetration, saturation, absolute source level.
 Few scatterers per cell (heavy-tailed speckle) is not modelled either.

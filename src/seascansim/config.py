@@ -1,6 +1,7 @@
 """Settings. Every value that was fitted to one instrument is marked as such."""
 from dataclasses import dataclass, field
 
+from ._check import number, numbers_of
 from .water import Water
 
 SEDIMENT, MIXED, ROCK, MUD, UNKNOWN = 0, 1, 2, 3, 255
@@ -76,7 +77,28 @@ class Seabed:
     ripple_wavelength_m: float = 0.0
     ripple_steepness: float = 0.17        # height / wavelength of orbital ripples, Wiberg & Harris (1994)
     ripple_heading_deg: float = 0.0       # direction across the crests, clockwise from north
+    # what happens to the depth map where random relief is added. "keep": the map stays as it is and only relief too fine for its
+    # cells is added. "replace": its waves below about 10 m are smoothed away and the relief takes their place, for maps that are
+    # too smooth or whose fine detail is noise. Ground without relief always stays as it is. legacy_v4 always replaces.
+    map_detail: str = "keep"
     # empirical alternative to sediment slopes: log-normal texture, one value or one per range decile
     texture_db: tuple = (0.0,)
     texture_range_m: float = 0.933
     texture_along_m: float = 0.833
+
+    def __post_init__(self):
+        for k in ("rock_strength_db", "mud_offset_db", "ripple_heading_deg"):
+            number(self, k)
+        for k in ("rock_strength_spread_db", "ripple_wavelength_m", "ripple_steepness"):
+            number(self, k, 0)
+        for k in ("rock_strength_patch_m", "rock_outer_scale_m", "mixed_patch_m", "texture_range_m", "texture_along_m"):
+            number(self, k, above=0)
+        number(self, "rock_gamma_shape", above=0, none=True)
+        number(self, "sediment_slope_deg", 0, 45)
+        number(self, "mixed_rock_fraction", 0, 1)
+        numbers_of(self, "frequency_slope", 4)
+        numbers_of(self, "texture_db")
+        if self.rock_strength_shape not in ("normal", "uniform"):
+            raise ValueError("rock_strength_shape must be 'normal' or 'uniform'")
+        if self.map_detail not in ("replace", "keep"):
+            raise ValueError("map_detail must be 'replace' or 'keep'")

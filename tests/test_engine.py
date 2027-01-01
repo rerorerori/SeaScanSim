@@ -303,5 +303,5 @@ def test_map_detail_replaced_by_random_relief_is_not_counted_twice():
     x = torch.linspace(100, 300, 5001, dtype=torch.float64)
     size = lambda sc: float(_Ground(sc, 0, torch.device("cpu"), 445.0).base(x, torch.full_like(x, 200.0)).std() * 2**0.5)
     assert size(scene(z)) == pytest.approx(1.0, abs=0.06)                             # no random relief: map kept
-    rough = Scene(World(z, np.zeros(z.shape, np.uint8), 1.0, 0.0, 400.0), Seabed())
+    rough = Scene(World(z, np.zeros(z.shape, np.uint8), 1.0, 0.0, 400.0), Seabed(map_detail="replace"))
     assert size(rough) == pytest.approx(math.exp(-2 * (math.pi * 2.5 / wave) ** 2), abs=0.02)

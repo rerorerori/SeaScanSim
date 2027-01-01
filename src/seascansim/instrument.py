@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import profiles
+from ._check import number, numbers_of
 from .profiles import MissingValue
 from .waveform import Chirp, ToneBurst
 
@@ -22,6 +23,8 @@ class Beam:
             v = getattr(self, k)
             if v is not None and not 0 < v < 180:
                 raise ValueError(f"{k} must lie between 0 and 180 degrees")
+        number(self, "tilt_deg", -90, 90)
+        number(self, "vertical_floor_db", high=0)
 
     def aperture(self, wavelength):
         """Length of an unshaded line with this beam width. Shaded antennas are longer."""
@@ -64,8 +67,10 @@ class Receiver:
             raise ValueError("snr_reference must be 'fixed' or 'scene'")
         if self.tvg not in ("none", "spreading", "full"):
             raise ValueError("tvg must be 'none', 'spreading' or 'full'")
-        if self.looks < 1:
-            raise ValueError("looks must be at least 1")
+        number(self, "snr_db", none=True)
+        number(self, "snr_range_m", above=0)
+        number(self, "gain_slope_db_m")
+        number(self, "looks", 1, whole=True)
 
 
 @dataclass(frozen=True)
@@ -85,14 +90,15 @@ class Recording:
     def __post_init__(self):
         if (self.sample_s is None) == (self.max_range_m is None):
             raise ValueError("give either sample_s or max_range_m")
-        if self.samples < 1:
-            raise ValueError("samples must be at least 1")
+        number(self, "samples", 1, whole=True)
         for k in ("sample_s", "max_range_m"):
             v = getattr(self, k)
             if v is not None and not (np.isfinite(v) and v > 0):
                 raise ValueError(f"{k} must be positive")
         if self.number_format not in ("float", "block", "uint"):
             raise ValueError("number_format must be 'float', 'block' or 'uint'")
+        if self.number_format != "float" and not (self.bits == int(self.bits) and 2 <= self.bits <= 32):
+            raise ValueError("bits must be a whole number from 2 to 32")
         if self.number_format == "uint" and not 0 < self.uint_median < 2**self.bits - 1:
             raise ValueError(f"uint_median {self.uint_median:g} does not fit into {self.bits} bits (largest number {2**self.bits - 1}): "
                              "at least half of the image would be clipped")
@@ -122,6 +128,9 @@ class Instrument:
     recording: Recording
     lever_m: tuple = (0.0, 0.0, 0.0)         # sonar minus navigation point: forward, starboard, down
     assumptions: tuple = field(default=())   # what is not known about this instrument, in words
+
+    def __post_init__(self):
+        numbers_of(self, "lever_m", 3)
 
 
 def from_profile(profile, alternative=(), **changes) -> Instrument:

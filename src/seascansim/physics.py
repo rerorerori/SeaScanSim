@@ -17,6 +17,7 @@ import numpy as np
 import torch
 
 from . import aperture, surface
+from ._check import number, numbers_of
 from .config import MIXED, MUD, ROCK, SEDIMENT, UNKNOWN, Seabed
 from .instrument import Instrument
 from .rock_fine import RockFine
@@ -63,13 +64,14 @@ def warn_flattened(before, after, limit_m=0.5):
                       "lose their shadow; mark them with World.with_objects(mask) to keep their exact shape", stacklevel=5)
 
 
-def patch_shares(r_cells, extent, visible):
+def patch_shares(r_cells, extent, counted):
     """Range cells covered by every patch and the share of its echo in each: (cell, share), one pair per step. Lengths in cells.
-    A flat patch touches one or two cells; the face of a step or boulder covers more and is spread evenly over all of them."""
+    A flat patch touches one or two cells; the face of a step or boulder covers more and is spread evenly over all of them.
+    counted: patches whose shares must be complete; the others may be cut short."""
     extent = extent.clamp(min=1e-6)
     lo = (r_cells - extent / 2).clamp(min=0)
     first = torch.floor(lo).long()
-    count = torch.where(visible, torch.floor(lo + extent).long() - first, 0)
+    count = torch.where(counted, torch.floor(lo + extent).long() - first, 0)
     for k in range(int(count.max()) + 1):
         cell = first + k
         yield cell, ((torch.minimum(lo + extent, cell + 1.0) - torch.maximum(lo, cell.double())).clamp(min=0) / extent).float()
@@ -106,6 +108,13 @@ class InPing:
     pitch_deg: np.ndarray | float = 0.0
     roll_deg: np.ndarray | float = 0.0
 
+    def __post_init__(self):
+        for k in ("yaw_deg", "pitch_deg", "roll_deg"):
+            if not np.isfinite(getattr(self, k)).all():
+                raise ValueError(f"{k} contains NaN or infinite values")
+        if self.time_s is not None and not (np.ndim(self.time_s) == 1 and np.isfinite(self.time_s).all() and (np.diff(self.time_s) > 0).all()):
+            raise ValueError("time_s must be a list of increasing times")
+
     def fast(self, name, t):
         v = getattr(self, name + "_deg")
         if self.time_s is None:
@@ -140,6 +149,11 @@ class Experimental:
     residual_gain: bool = False              # ping_gain_db holds only the part that in_ping does not explain
 
     def __post_init__(self):
+        number(self, "antenna_m", above=0, none=True)
+        if self.ping_gain_db is not None:
+            numbers_of(self, "ping_gain_db", 2)
+            if min(self.ping_gain_db) < 0:
+                raise ValueError("ping_gain_db holds rms values, which are not negative")
         if self.in_ping is not None and self.ping_gain_db is not None and not self.residual_gain:
             raise ValueError("in_ping and ping_gain_db describe the same fading; use one of them, or fit only the rest")
         if self.taper not in aperture.TAPERS:
@@ -198,12 +212,28 @@ def _look_up(table, v, t, x):
     """Bilinear: v, t range node and fraction; x offset in half windows. Zero outside the table."""
     g = ((x + WIDE) / (2 * WIDE) * (FINE - 1)).float()
     j = torch.floor(g).long()
-    ok = (j >= 0) & (j < FINE - 1)
+    ok = (g >= 0) & (g <= FINE - 1)
     j = j.clamp(0, FINE - 2)
     w = g - j
     low = table[v, j] * (1 - w) + table[v, j + 1] * w
     high = table[v + 1, j] * (1 - w) + table[v + 1, j + 1] * w
     return (low * (1 - t) + high * t) * ok
+
+
+EDGE_M = 5.0     # inside ground with random relief, the map goes from unchanged at the edge to smoothed over this distance
+
+
+def _inside(relief, steps):
+    """Cells between a cell with random relief and the ground without: 0 outside, 1 in the outermost cell, at most steps + 1."""
+    left = torch.as_tensor(relief, dtype=torch.float32)[None, None]
+    depth = left.clone()
+    for k in range(steps):                          # cells from the edge; square and cross in turn, close to a round distance
+        out = torch.nn.functional.pad(1 - left, (1, 1, 1, 1), mode="replicate")
+        pool = lambda kernel: torch.nn.functional.max_pool2d(out, kernel, 1)
+        grown = pool(3) if k % 2 else torch.maximum(pool((3, 1))[..., 1:-1], pool((1, 3))[..., 1:-1, :])
+        left = 1 - grown
+        depth += left
+    return depth[0, 0].numpy()
 
 
 def _smooth(world):
@@ -229,7 +259,24 @@ class _Ground:
         self.law = fine if self.relief is not None else None
         if self.law is not None:
             self.long, self.short = (v.to(dev) for v in fine.tiles(terrain_seed, sb.rock_outer_scale_m, self.relief))
-        self.world = scene.world if self.relief is None else _smooth(scene.world)
+        # share: of the relief the map could show, None = all of it. rim: cells from the edge of the relief, at most 2
+        self.world, self.share, self.rim = scene.world, None, None
+        if sb.map_detail not in ("replace", "keep"):
+            raise ValueError("map_detail must be 'replace' or 'keep'")
+        if self.relief is not None and (sb.map_detail == "keep" or surface.DTM_SIGMA_M >= scene.world.cell_m):
+            steps = max(1, math.ceil(EDGE_M / scene.world.cell_m))
+            inside = _inside(self._relief_cells(), steps)
+            t = np.maximum(inside - 1, 0) / steps
+            w = np.zeros_like(t) if sb.map_detail == "keep" else t * t * (3 - 2 * t)
+            if inside.min() == 0:
+                self.rim = replace(scene.world, depth=np.minimum(inside, 2), objects=None)
+            if w.any():
+                d = scene.world.depth
+                z = _smooth(scene.world).depth
+                self.world = replace(scene.world, depth=np.where(w == 1, z, np.where(w == 0, d, d + w * (z - d))).astype(np.float32))
+            if w.min() < 1:
+                self.share = replace(scene.world, depth=np.sqrt(w * (2 - w)), objects=None)        # map detail (1 - w)^2 plus this squared = 1
+                self.coarse = {}
         if self.world is not scene.world:
             warn_flattened(scene.world, self.world)
         self.objects = None
@@ -288,6 +335,30 @@ class _Ground:
         rock = np.isin(self.s.world.classes, (ROCK, MIXED)).any()
         return sb.sediment_slope_deg > 0 or sb.ripple_wavelength_m > 0 or bool(rock)
 
+    def _relief_cells(self):
+        """True where fine() adds relief."""
+        sb, c = self.s.seabed, self.s.world.classes
+        on = np.isin(c, (ROCK, MIXED))
+        if sb.sediment_slope_deg > 0:
+            on = np.ones_like(on)
+        elif sb.ripple_wavelength_m > 0:
+            on = on | (c == SEDIMENT)
+        return on if self.s.world.objects is None else on & (self.s.world.objects == 0)
+
+    def _sample(self, name, tile, x, y):
+        """Relief at a place, without what the map shows there itself."""
+        out = self.relief.sample(tile, x, y)
+        if self.share is None:
+            return out
+        share = self.share.height(x, y)
+        part = (share < 1).nonzero(as_tuple=True)
+        if len(part[0]):
+            if name not in self.coarse:
+                self.coarse[name] = surface.resolved_part(tile, self.relief.TILE_CELL, self.s.world.cell_m)
+            full = lambda v: v.expand_as(out)[part]
+            out[part] -= (1 - share[part]) * self.relief.sample(self.coarse[name], full(x), full(y))
+        return out
+
     def base(self, x, y):
         return self.world.height(x, y)
 
@@ -301,7 +372,7 @@ class _Ground:
         if bool((lab == MIXED).any()) and sb.mixed_rock_fraction > 0:
             rock = rock | ((lab == MIXED) & t.mixed_rock(x, y))
         if t.sediment is not None:
-            out = torch.where(rock & (not sb.sediment_on_rock), out, t.sample(t.sediment, x, y))
+            out = torch.where(rock & (not sb.sediment_on_rock), out, self._sample("sediment", t.sediment, x, y))
         if t.ripple is not None:
             out = torch.where(lab == SEDIMENT, out + t.ripples(x, y), out)
         if bool(rock.any()):
@@ -311,10 +382,12 @@ class _Ground:
             if t.strength is not None:
                 amp = amp * 10 ** (sb.rock_strength_spread_db * t.sample(t.strength, x, y).clamp(-2.5, 2.5) / 20)
             if self.law is None:
-                relief = t.sample(t.rock, x, y) * amp
+                relief = self._sample("rock", t.rock, x, y) * amp
             else:
-                relief = t.sample(self.long, x, y) * amp + t.sample(self.short, x, y) * self.law.amplitude(amp)
+                relief = self._sample("long", self.long, x, y) * amp + self._sample("short", self.short, x, y) * self.law.amplitude(amp)
             out = torch.where(rock, relief + (out if sb.sediment_on_rock else 0), out)
+        if self.rim is not None:                                  # starts from zero at the edge, full 1.5 cells further in
+            out = out * ((self.rim.height(x, y) - 0.5) / 1.5).clamp(0, 1)
         if self.objects is not None:
             out = torch.where(self.s.world.nearest(self.objects, x, y), torch.zeros_like(out), out)
         return out
@@ -454,7 +527,7 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
                 level = ground.mean_power(x_, y_, lab, numerics.sub, width, de, sh, ch, sg)
                 e = (level * cosi**scene.scattering.exponent * stretch * de * width * pattern
                      * 10 ** (loss / 10) * visible).float()
-                for cell, part in patch_shares(r / de, (yy - z * zy).abs() / r, visible):
+                for cell, part in patch_shares(r / de, (yy - z * zy).abs() / r, visible | (z > 0) if soft_labels else visible):
                     ok = (cell < ne) & (part > 0)
                     e_all.scatter_add_(1, cell.clamp(max=ne - 1), e * part * ok)
                     out = cell // sub
@@ -618,7 +691,7 @@ def _receive(scene, ins, track, seed, power, parts, exp, c, dt, sub, alpha, lam,
         scale *= 1.0 if ins.receiver.tvg == "none" else max(r0, 1.0) ** 2
     amp = amp / scale
     mean = power.reshape(n, len(sides), ns, sub).sum(-1)
-    meta = dict(instrument=ins.name, assumptions=ins.assumptions, experimental=exp.used(), sound_speed=c,
+    meta = dict(instrument=ins.name, lever_m=tuple(ins.lever_m), assumptions=ins.assumptions, experimental=exp.used(), sound_speed=c,
                 noise_power=sigma2, clean_power=clean, tvg_db=tvg,
                 sample_m=c * dt / 2, frequency_khz=ins.waveform.center_hz / 1e3, seed=seed, normalized=bool(normalize), scale=float(scale))
     return Image(ins.recording.store(amp, fixed=not normalize), slant_range=r, expected_power=mean, meta=meta, **parts)

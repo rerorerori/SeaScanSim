@@ -29,13 +29,17 @@ class World:
     objects: np.ndarray | None = None
 
     def __post_init__(self):
+        self.depth, self.classes = np.asarray(self.depth), np.asarray(self.classes)
+        self.objects = None if self.objects is None else np.asarray(self.objects)
         if self.objects is not None and (self.objects.shape != self.depth.shape or not np.isfinite(self.objects).all()):
             raise ValueError("objects must have the shape of depth and finite heights")
         if self.depth.shape != self.classes.shape:
             raise ValueError("depth and classes must have the same shape")
         if not (np.isfinite(self.cell_m) and self.cell_m > 0):
             raise ValueError("cell_m must be positive")
-        if min(self.depth.shape) < 2:
+        if not (np.isfinite(self.x0) and np.isfinite(self.y1)):
+            raise ValueError("x0 and y1 must be finite")
+        if self.depth.ndim != 2 or min(self.depth.shape) < 2:
             raise ValueError("world must be at least 2 x 2 cells")
         if not np.isfinite(self.depth).all():
             raise ValueError("depth contains NaN or infinite cells; fill gaps before simulating")

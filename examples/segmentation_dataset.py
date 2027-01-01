@@ -23,6 +23,8 @@ PING_S = 0.14
 
 
 def line(survey, number, pings=256, max_range_m=100.0):
+    if not 0 <= number < 1000:
+        raise ValueError("a survey holds at most 1000 lines, otherwise two lines share a seed")
     seed = 1000 * survey + number
     d = randomized.draw(survey, number, pings * PING_S + 1, max_range_m)
     world = demo_world(300, seed=seed)

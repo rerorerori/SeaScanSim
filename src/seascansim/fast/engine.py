@@ -533,7 +533,8 @@ def render_fast(
                 q_mid = rays // 2
                 first_t = torch.where(visible[:, q_mid, :], r[:, q_mid, :], torch.full_like(r[:, q_mid, :], float("inf"))).min(dim=1).values
                 e_flat = e.reshape(m, -1)
-                shares = ss_mod.physics.patch_shares((r / de).reshape(m, -1), ((yy3 - z * zy).abs() / r).reshape(m, -1), visible.reshape(m, -1))
+                shares = ss_mod.physics.patch_shares((r / de).reshape(m, -1), ((yy3 - z * zy).abs() / r).reshape(m, -1),
+                                                     (visible | (z > 0) if soft_labels else visible).reshape(m, -1))
                 if need_gt:
                     lab_flat, vis_flat = lab.reshape(m, -1), visible.reshape(m, -1)
                 if need_xy:
@@ -603,7 +604,7 @@ def render_fast(
                     loss = -40.0 * torch.log10(r.clamp(min=1.0)) - (2.0 * session.alpha) * r + ins.beam.vertical_db(down_deg)
                     level = ground.mean_power(x_, y_, lab, num.sub, width, de, sh, ch, sg, vectorized=vectorize_sub)
                     e = (level * (cosi ** scene.scattering.exponent) * stretch * de * width * pattern * torch.pow(10.0, loss / 10.0) * visible).float()
-                    for cell, part in ss_mod.physics.patch_shares(r / de, (yy - z * zy).abs() / r, visible):
+                    for cell, part in ss_mod.physics.patch_shares(r / de, (yy - z * zy).abs() / r, visible | (z > 0) if soft_labels else visible):
                         ok = (cell < ne) & (part > 0)
                         e_all.scatter_add_(1, cell.clamp(max=ne - 1), e * part * ok)
                         if need_gt:
@@ -739,7 +740,7 @@ def render_fast(
     scale = (math.sqrt(sum_sq / max(count_sq, 1)) or 1.0) if normalize else session.fixed_scale
 
     meta = dict(
-        instrument=ins.name, assumptions=ins.assumptions, experimental=exp.used(),
+        instrument=ins.name, lever_m=tuple(ins.lever_m), assumptions=ins.assumptions, experimental=exp.used(),
         sound_speed=session.c, sample_m=session.dr, frequency_khz=session.f / 1e3,
         seed=seed, normalized=bool(normalize), scale=float(scale),
         noise_power=session.sigma2, tvg_db=session.tvg_t.cpu().numpy(), clean_power=None,     # noise-free power: reference engine only

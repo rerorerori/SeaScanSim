@@ -82,12 +82,13 @@ def test_dataset_example_explains_its_arguments():
 
 
 @pytest.mark.parametrize("engine", ENGINES)
-@pytest.mark.parametrize("wall_m, slope_deg, warned", [(2.0, 2.0, True), (2.0, 0.0, False), (0.0, 2.0, False)])
-def test_lost_objects_are_reported(engine, wall_m, slope_deg, warned):
+@pytest.mark.parametrize("wall_m, slope_deg, how, warned", [(2.0, 2.0, "replace", True), (2.0, 2.0, "keep", False),
+                                                           (2.0, 0.0, "replace", False), (0.0, 2.0, "replace", False)])
+def test_lost_objects_are_reported(engine, wall_m, slope_deg, how, warned):
     import warnings
     depth = np.full((160, 160), -50.0, np.float32)
     depth[:, 70:74] += wall_m
-    scene = ss.Scene(ss.World(depth, np.zeros((160, 160), np.uint8), 0.5, 0.0, 80.0), ss.Seabed(sediment_slope_deg=slope_deg))
+    scene = ss.Scene(ss.World(depth, np.zeros((160, 160), np.uint8), 0.5, 0.0, 80.0), ss.Seabed(sediment_slope_deg=slope_deg, map_detail=how))
     with warnings.catch_warnings(record=True) as got:
         warnings.simplefilter("always")
         sonar(engine).simulate(scene, track(20.0, 40.0, -38.0), 0, 0, "cpu")

@@ -48,8 +48,8 @@ def track(heading=23.0, pitch=-4.0, roll=7.0, x=40.0, y=40.0, z=-50 + ALT, speed
     return ss.Trajectory(t, x + speed * t * math.sin(h), y + speed * t * math.cos(h), np.full(2, z), np.full(2, heading), pitch, roll)
 
 
-def run(engine, z, c, tr, ins=None, law=None, cell=1.0, x0=0.0, y1=None, loss=0.1, seed=3):
-    sc = ss.Scene(ss.World(z, c, cell, x0, N * cell if y1 is None else y1), STILL, law or ss.Scattering(), Loss(loss), 1500.0)
+def run(engine, z, c, tr, ins=None, law=None, cell=1.0, x0=0.0, y1=None, loss=0.1, seed=3, bed=STILL):
+    sc = ss.Scene(ss.World(z, c, cell, x0, N * cell if y1 is None else y1), bed, law or ss.Scattering(), Loss(loss), 1500.0)
     return ss.Simulator(ins or device(), numerics=ss.Numerics(11, 4), normalize=False, engine=engine).simulate(sc, tr, seed, 0, "cpu")
 
 

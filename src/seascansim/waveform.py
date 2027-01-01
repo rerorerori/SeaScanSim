@@ -3,6 +3,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ._check import number
+
 WINDOWS = {
     "rect": lambda u: np.ones_like(u),
     "hann": lambda u: np.cos(np.pi * u) ** 2,
@@ -29,8 +31,10 @@ class Chirp:
     def __post_init__(self):
         if self.window not in WINDOWS:
             raise ValueError(f"unknown window {self.window!r}; available: {sorted(WINDOWS)}")
-        if self.duration_s <= 0 or self.f0_hz == self.f1_hz or min(self.f0_hz, self.f1_hz) <= 0:
-            raise ValueError("a chirp needs a positive duration and two different positive frequencies")
+        for k in ("f0_hz", "f1_hz", "duration_s"):
+            number(self, k, above=0)
+        if self.f0_hz == self.f1_hz:
+            raise ValueError("a chirp needs two different frequencies")
 
     center_hz = property(lambda s: (s.f0_hz + s.f1_hz) / 2)
     bandwidth_hz = property(lambda s: abs(s.f1_hz - s.f0_hz))
@@ -61,8 +65,8 @@ class ToneBurst:
     def __post_init__(self):
         if self.window not in WINDOWS:
             raise ValueError(f"unknown window {self.window!r}; available: {sorted(WINDOWS)}")
-        if self.duration_s <= 0 or self.center_hz <= 0:
-            raise ValueError("frequency and duration must be positive")
+        for k in ("center_hz", "duration_s"):
+            number(self, k, above=0)
 
     bandwidth_hz = property(lambda s: 1 / s.duration_s)
 

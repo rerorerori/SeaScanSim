@@ -6,8 +6,10 @@ import math
 
 import numpy as np
 import pytest
+import torch
 
 import seascansim as ss
+from seascansim import physics
 
 SINC4_INT = float(np.trapezoid(np.sinc(np.linspace(-1.0, 1.0, 4001)) ** 4, np.linspace(-1.0, 1.0, 4001)))
 
@@ -129,3 +131,21 @@ def test_sloped_seabed_and_wall_shadow():
     sh_r = im_w.slant_range[im_w.shadow[0, 1]]
     assert sh_r.size >= 10, "Wall must cast a geometric shadow"
     assert abs(float(sh_r.max()) - r_end_exp) <= 1.2
+
+
+def test_shares_of_hidden_patches_are_complete():
+    at, wide = torch.tensor([[1.0]], dtype=torch.float64), torch.tensor([[0.5]], dtype=torch.float64)      # from 0.75 to 1.25 cells
+    shares = lambda counted: {int(c): float(p) for c, p in physics.patch_shares(at, wide, torch.tensor([[counted]])) if float(p) > 0}
+    assert shares(True) == {0: 0.5, 1: 0.5}
+
+
+def test_beam_table_reaches_both_ends():
+    one = torch.ones(2, physics.FINE)
+    x = torch.tensor([-physics.WIDE - 0.01, -physics.WIDE, 0.0, physics.WIDE, physics.WIDE + 0.01])
+    assert physics._look_up(one, torch.zeros(5, dtype=torch.long), torch.zeros(5), x).tolist() == [0, 1, 1, 1, 0]
+
+
+@pytest.mark.parametrize("bits", [1, 0, 8.5, 64])
+def test_impossible_number_of_bits_is_refused(bits):
+    with pytest.raises(ValueError, match="bits"):
+        ss.Recording(samples=10, max_range_m=10.0, number_format="block", bits=bits)

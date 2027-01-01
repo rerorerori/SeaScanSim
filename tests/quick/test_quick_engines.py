@@ -66,7 +66,7 @@ def test_marked_step_keeps_shadow_when_the_map_is_smoothed():
     z = np.full((100, 100), -50.0, np.float32); z[:, 65:72] = -46.0
     c1 = np.zeros((100, 100), np.uint8)
     c2 = c1.copy(); c2[0, 0] = ss.MIXED
-    sb = ss.Seabed(sediment_slope_deg=0.0, rock_strength_from_depth=False, rock_strength_db=-100.0, mixed_rock_fraction=0.0)
+    sb = ss.Seabed(sediment_slope_deg=0.0, rock_strength_from_depth=False, rock_strength_db=-100.0, mixed_rock_fraction=0.0, map_detail="replace")
     tr = ss.Trajectory(np.array([0.0]), np.array([40.0]), np.array([50.0]), np.array([-35.0]), np.array([0.0]))
     ins = ss.Instrument(name="h1", waveform=ss.waveform.ToneBurst(445e3, 40e-6), beam=ss.Beam(0.3, 40.0, 15.0),
                         recording=ss.Recording(max_range_m=60.0, samples=128), receiver=ss.Receiver(snr_db=None))

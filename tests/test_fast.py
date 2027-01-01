@@ -49,6 +49,7 @@ yaw = InPing(True, True, True, np.linspace(-1, 3, 200), .2 * np.sin(np.linspace(
 ECHO = {
     "sediment_on_rock": ("sb", dict(sediment_on_rock=True)), "sediment_slope": ("sb", dict(sediment_slope_deg=4.0)),
     "rock_strength": ("sb", dict(rock_strength_from_depth=False)), "ripple": ("sb", dict(ripple_wavelength_m=1.0)),
+    "smoothed_map": ("sb", dict(map_detail="replace")),
     "mixed_rock": ("sb", dict(mixed_rock_fraction=.5)), "outer_scale": ("sb", dict(rock_outer_scale_m=6.0)),
     "rock_shape": ("sb", dict(rock_strength_spread_db=2.9, rock_strength_patch_m=8.0, rock_strength_shape="uniform")),
     "rock_spread": ("sb", dict(rock_strength_spread_db=8.0, rock_strength_patch_m=8.0)),

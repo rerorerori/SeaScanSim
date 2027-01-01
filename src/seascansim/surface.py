@@ -21,6 +21,16 @@ def _complement(k2):
     return (1 - torch.exp(-4 * math.pi**2 * DTM_SIGMA_M**2 * k2)).clamp(min=0)
 
 
+def resolved_part(tile, tile_cell_m, map_cell_m):
+    """The part of a relief tile that a depth map with this cell already shows; tile minus this part is what the map cannot show.
+
+    A map read by linear interpolation passes T = sinc^2(u c) sinc^2(v c) of a wave. What is left over has the power 1 - T^2."""
+    u = torch.fft.fftfreq(tile.shape[0], tile_cell_m, device=tile.device)[:, None]
+    v = torch.fft.rfftfreq(tile.shape[1], tile_cell_m, device=tile.device)[None]
+    t2 = (torch.sinc(u * map_cell_m) * torch.sinc(v * map_cell_m)) ** 4
+    return torch.fft.irfft2(torch.fft.rfft2(tile) * (1 - torch.sqrt((1 - t2).clamp(min=0))), s=tile.shape)
+
+
 def rock_relief(gen, strength_db, outer_m, use_dtm, nx, ny, dx, dy, dev):
     def spec(k2):
         s = 6.083e-3 * 10 ** (strength_db / 10) * (k2 + 1 / outer_m**2) ** (-4.36 / 2)

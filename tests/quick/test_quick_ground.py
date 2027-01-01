@@ -138,3 +138,42 @@ def test_echo_of_the_previous_ping_folds_back():
     assert near.expected_power[0, :, 20:180].max() == 0
     folded, heard = near.expected_power[1, :, 20:180].sum(1), far.expected_power[0, :, 420:580].sum(1)
     assert 10 * np.log10(folded / heard) == pytest.approx(0.0, abs=0.05)
+
+
+def half_rock():
+    """Rough map, sand in the west half and rock in the east half."""
+    w = world()
+    w.depth += np.random.default_rng(3).normal(0, 0.3, w.depth.shape).astype(np.float32)
+    w.classes[:, 100:] = ss.ROCK
+    return w
+
+
+def test_ground_without_relief_keeps_the_map():
+    w = half_rock()
+    g = _Ground(ss.Scene(w, ss.Seabed(sediment_slope_deg=0.0, map_detail="replace")), 0, "cpu", 445.0)
+    x, y = torch.rand(4000, dtype=torch.float64) * 100, 20 + torch.rand(4000, dtype=torch.float64) * 160
+    assert torch.equal(g.base(x, y) + g.fine(x, y, w.label(x, y)), w.height(x, y))
+    deep = _smooth(w).depth[20:180, 110:180]
+    assert np.array_equal(g.world.depth[20:180, 110:180], deep)
+    step = lambda x0: g.base(y * 0 + x0, y) + g.fine(y * 0 + x0, y, w.label(y * 0 + x0, y)) - w.height(y * 0 + x0, y)
+    assert (step(100.001) - step(99.999)).abs().max() < 0.05      # relief starts from zero, so no wall appears at the edge
+
+
+def test_kept_map_gets_only_relief_it_cannot_show():
+    w = half_rock()
+    w.classes[:] = ss.ROCK
+    ground = lambda how: _Ground(ss.Scene(w, ss.Seabed(map_detail=how, rock_strength_from_depth=False)), 0, "cpu", 445.0)
+    keep, full = ground("keep"), ground("replace")
+    assert np.array_equal(keep.world.depth, w.depth) and ss.Seabed().map_detail == "keep"
+    line = torch.arange(300, dtype=torch.float64) * 0.2 + 50
+    x, y = torch.meshgrid(line, line, indexing="ij")
+    lab = w.label(x, y)
+    a, b = keep.fine(x, y, lab), full.fine(x, y, lab)
+    long = lambda z: z.reshape(15, 20, 15, 20).mean((1, 3))        # means over 4 m: shown by the map itself
+    assert long(a).std() < 0.35 * long(b).std() and a.std() > 0.05 * b.std()
+    n, wave = 1000, 4.0                                            # one wave of 4 m on a 0.1 m tile, map cell 1 m
+    tile = torch.cos(2 * math.pi * torch.arange(n, dtype=torch.float64) * 0.1 / wave)[:, None].expand(n, n)
+    left = (tile - ss.surface.resolved_part(tile, 0.1, 1.0)).std() / tile.std()
+    assert float(left) == pytest.approx(math.sqrt(1 - (math.sin(math.pi / wave) / (math.pi / wave)) ** 4), rel=1e-6)
+    with pytest.raises(ValueError, match="map_detail"):
+        ground("none")

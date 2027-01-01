@@ -87,5 +87,6 @@ def draw(survey: int, line: int, duration_s: float, max_range_m=100.0, frequency
     bed = Seabed(sediment_slope_deg=v["sediment_slope_deg"], rock_strength_db=v["rock_strength_db"],
                  rock_strength_spread_db=v.get("rock_spread_db", 0.0), rock_strength_patch_m=v.get("rock_patch_m", 25.0),
                  rock_strength_shape="uniform" if rock_kind in ("organized", "bounded") else "normal",
-                 rock_strength_from_depth=False)              # otherwise the map overrides the drawn roughness
+                 rock_strength_from_depth=False,              # otherwise the map overrides the drawn roughness
+                 map_detail="replace")                        # the ranges were chosen with it
     return Draw(ins, bed, law, water, exp, v)

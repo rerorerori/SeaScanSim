@@ -55,7 +55,7 @@ image = sonar.simulate(Scene(world), track, seed=1, terrain_seed=1)
 | Output | Shape | Meaning |
 |---|---|---|
 | `image.db`, `image.amplitude` | pings × 2 × samples | record in dB, and as amplitude; side 0 is port, 1 starboard |
-| `image.label` | pings × 2 × samples | class that returned most of the echo; 255 in water and shadow |
+| `image.label` | pings × 2 × samples | class with the largest share of the echo; 255 in water and shadow. At a border every patch counts for the class at its centre |
 | `image.shadow` | pings × 2 × samples | true where the sonar sees no ground |
 | `image.x`, `image.y` | pings × 2 × samples | position on the ground, in metres of the map |
 | `image.slant_range` | samples | slant range in metres |
@@ -89,8 +89,9 @@ For every ping the seabed is walked outwards along a fan of directions inside th
 `class level × cos(incidence)^n × area × horizontal beam² × vertical beam² × r⁻⁴ × absorption`
 
 into its slant-range cell. The sum is the mean power of a complex Gaussian signal, which gives the speckle. It then passes the pulse
-response (tone burst or chirp with matched filter), receiver noise, time-varying gain and number format. Image, shadow, label and
-position come from the same sum, so they always belong together.
+response (tone burst or chirp with matched filter), receiver noise, time-varying gain and number format. Shadow, label and
+position come from the same sum as the mean echo. They describe the ground seen by this ping: noise, the length of the pulse and,
+if switched on, the late echo of the ping before (`range_ambiguity`) reach the image but not the labels.
 
 | Part | Basis |
 |---|---|
@@ -152,13 +153,34 @@ These tests show that the equations are computed correctly. They do not show tha
 was fitted to recordings of one towed 445 kHz sonar, and compared only with areas used in its development. **No independent test
 against recordings has been passed.** More in [docs/VALIDATION.md](docs/VALIDATION.md).
 
+## Other open simulators with a sidescan sonar
+
+Read in their code and documents on 2 January 2027. Most of them do more than sidescan; choose by what you need.
+
+| | Sidescan model | Shadow | Echo by material | Horizontal / vertical beam | Noise | Also offers | Needs | License |
+|---|---|---|---|---|---|---|---|---|
+| [HoloOcean](https://github.com/byu-holoocean/HoloOcean) 2.4.1 | octree, ray casting or GPU, one ping at a time | yes | impedance per material | opening angles | Rayleigh and Gaussian | vehicles, many sensors, several robots, ROS 2 | Unreal Engine worlds | MIT, engine parts under the Unreal EULA |
+| [Stonefish](https://github.com/patrykcieslak/stonefish) 1.6 | rendering on the GPU | yes | restitution factor | both, with tilt | Gaussian | vehicle dynamics, contact, many sensors, ROS | Linux, OpenGL 4.3 | GPL-3.0 |
+| [SideScanSim](https://github.com/andreluissena/SideScanSim) 4.1 | sonar equation over a flat, uniform seabed, with objects | yes | level per sediment, 9 object materials | vertical (assumed shape) | speckle | object boxes and shadow masks, browser interface | Python | MIT |
+| [BlAInder](https://github.com/ln-12/blainder-range-scanner) | ray casting in Blender, gives points | from the geometry | from the Blender material | opening angles | on the distance | labelled point clouds, lidar, water layers | Blender | GPL-3.0 |
+| SeaScanSim | rays over a depth map, echoes summed per sample | yes | level per class (assumed) | both, with side lobes | speckle and receiver noise | pulse length and bandwidth, class per pixel, XTF files | Python, GPU optional | MIT |
+
+SeaScanSim has no vehicle dynamics, no control, no camera and no real-time operation. For those, use HoloOcean or Stonefish.
+None of these rows says which images are closest to a real sonar: we have not compared them.
+
 ## Known limitations
 
 - Not modelled: multipath, surface and volume echo, refraction, penetration into the seabed, saturation, absolute source level.
+- Refraction, by our own ray calculation 10 m above flat ground with a linear sound speed profile: positions on the ground move by less
+  than 0.5 m up to 150 m. Shadows change more: 1 m/s over the 10 m shortens those at 100 m by 3 %, 5 m/s by 14 %, 10 m/s by 26 %.
+- Without an echo from the water, far shadows are too dark in turbid or shallow water.
 - Class levels are assumptions. On a real seabed rock can be darker than sand.
 - Rock is smoother than real rock below about 1 m.
-- If a map has any rock or mixed cell, or a sediment slope above zero, the whole map is smoothed by 2.5 m to make room for random
-  relief. Mark boulders, walls and wrecks with `world.with_objects(mask)`; they then keep their shape. The engine warns otherwise.
+- Your depth map is used as it is, and random relief is added only where it is finer than the map cells. So a map that is smoother than
+  the real ground, for example an interpolated one, gives rock that is too smooth. `Seabed(map_detail="replace")` is for such maps: it
+  smooths the map by 2.5 m and puts random relief in its place. That changes rock and mixed ground, and with a
+  sediment slope above zero (the default is 5 degrees) everything else too, and lowers
+  narrow objects: mark boulders, walls and wrecks with `world.with_objects(mask)`. The engine warns when objects are lowered.
 - The moving near-field beam is experimental and needs many rays; the engine warns when there are too few.
 - `mode="legacy_v4"` repeats an older engine. Its rock brightness varies at random from cell to cell; do not train networks on it.
 
