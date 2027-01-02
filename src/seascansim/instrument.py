@@ -9,6 +9,8 @@ from ._check import number, numbers_of
 from .profiles import MissingValue
 from .waveform import Chirp, ToneBurst
 
+HALF_POWER = 0.44294647                      # sinc(HALF_POWER)^2 = 1/2
+
 
 @dataclass(frozen=True)
 class Beam:
@@ -35,17 +37,18 @@ class Beam:
 
     def aperture(self, wavelength):
         """Length of an unshaded line with this beam width. Shaded antennas are longer."""
-        return 0.8859 * wavelength / math.radians(self.horizontal_deg)
+        return HALF_POWER * wavelength / math.sin(math.radians(self.horizontal_deg) / 2)
 
     def has_near_field(self, wavelength):
-        """False too where the near field ends within 0.5 m: such wide beams are the same either way."""
-        return bool(self.near_field) and self.aperture(wavelength) ** 2 / wavelength > 0.5
+        """False too where L^2 / wavelength is below 0.1 m: from 0.3 m on, where the engine starts, both shapes then agree to 0.05 dB."""
+        return bool(self.near_field) and self.aperture(wavelength) ** 2 / wavelength > 0.1
 
     def horizontal_power(self, sin_angle, wavelength):
         return np.sinc(self.aperture(wavelength) / wavelength * sin_angle) ** 4
 
     def vertical_db(self, down_deg):
-        """Two way, dB."""
+        """Two way, dB. A number, an array or a tensor."""
+        down_deg = np.float64(down_deg) if isinstance(down_deg, (int, float)) else down_deg
         if self.vertical_deg is None:
             return 0.0 * down_deg
         return (-6.0 * ((down_deg - self.tilt_deg) / (self.vertical_deg / 2)) ** 2).clip(min=self.vertical_floor_db)

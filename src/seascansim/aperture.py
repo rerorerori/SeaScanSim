@@ -65,11 +65,18 @@ class Speckle:
     turn(ping, range bin): direction of the beam against its slow mean (rad). Points on the ground are assumed to stay in
     their range cell from ping to ping (no sway, no heave), so the correlation is an upper limit.
     """
-    STEP = 0.02
+    STEP = 0.02                               # of the scatterers, m; a tenth of a short antenna
+
+    @classmethod
+    def step_for(cls, length):
+        if length < 0.02:
+            raise ValueError(f"overlap_speckle needs an antenna of 2 cm or more, this beam has {1000 * length:.1f} mm; pings further apart "
+                             "than the antenna have independent speckle anyway")
+        return min(cls.STEP, length / 10)
 
     def __init__(self, position, edges, shift, turn, wavelength, length, taper, seed):
         self.x, self.edges, self.k, self.seed = np.asarray(position, float), edges, 4 * np.pi / wavelength, seed
-        self.length, self.turn, self.shift = length, turn, shift
+        self.length, self.turn, self.shift, self.STEP = length, turn, shift, self.step_for(length)
         self.j = np.arange(-int(length / 2 / self.STEP) - 1, int(length / 2 / self.STEP) + 2)
         mid = np.sqrt(np.maximum(edges[:-1], 0.3) * edges[1:])
         self.grid = []

@@ -62,8 +62,15 @@ def test_snr_means_the_echo_of_the_beam_in_use(engine, near):
     assert abs(snr - angle - 20.0) < 0.1
 
 
+def test_beams_left_in_the_far_field_are_right_from_the_first_metre_on():
+    """The widest antenna without a near field, L^2 / wavelength = 0.1 m, against the sum over its elements at 0.3 m, where the engine starts."""
+    lam = C / F
+    beam = math.degrees(0.8859 * lam / math.sqrt(0.1 * lam))
+    assert abs(10 * math.log10(integral(0.3, beam, True) / integral(0.3, beam, False))) < 0.06
+
+
 def test_wide_beams_have_no_near_field():
-    for beam in (5.0, 40.0, 60.0, 170.0):                         # 51 degrees and more once stopped with an overflow
+    for beam in (10.0, 40.0, 60.0, 170.0):                         # 51 degrees and more once stopped with an overflow
         assert not ss.Beam(beam).has_near_field(C / F)
         a = run(ss.Beam(beam)).expected_power
         assert a.sum() > 0 and np.array_equal(a, run(ss.Beam(beam, near_field=False)).expected_power)

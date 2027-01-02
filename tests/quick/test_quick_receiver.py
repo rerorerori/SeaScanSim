@@ -12,6 +12,8 @@ import pytest
 import seascansim as ss
 from seascansim import aperture, waveform, xtf
 
+trapezoid = getattr(np, "trapezoid", None) or np.trapz              # NumPy before 2.0
+
 
 def _flat(n=100, cell_m=2.0, z0=-50.0):
     w = ss.World(np.full((n, n), z0, np.float32), np.zeros((n, n), np.uint8), cell_m, 0.0, n * cell_m)
@@ -95,7 +97,7 @@ def test_waveforms_recording_and_near_field():
     th = math.asin(lam / L); half = r_t * math.tan(th) + 0.75 * L
     xs = np.linspace(-half, half, 401); u_el, a_el = aperture.weights(L, "uniform", n=200)
     f_ind = (a_el[None, :] * np.exp(1j * math.pi / (lam * r_t) * (xs[:, None] - u_el[None, :]) ** 2)).sum(1) / a_el.sum()
-    p_ind = (H / r_t) ** 2 * (r_t / math.sqrt(r_t**2 - H**2)) * dr * float(np.trapezoid(np.abs(f_ind) ** 4, xs)) * (r_t**-4) * 10 ** (-2 * sc.water.absorption(f_khz) * r_t / 10)
+    p_ind = (H / r_t) ** 2 * (r_t / math.sqrt(r_t**2 - H**2)) * dr * float(trapezoid(np.abs(f_ind) ** 4, xs)) * (r_t**-4) * 10 ** (-2 * sc.water.absorption(f_khz) * r_t / 10)
     assert abs(10.0 * math.log10(float(im.expected_power[0, 1, k]) / p_ind)) <= 0.15
 
 

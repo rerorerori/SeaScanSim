@@ -34,6 +34,8 @@ north, pitch nose-up, roll starboard-down.
 | `label`, `shadow`, `x`, `y`, `class_share`, `visible_share` | geometry and mean echo of this ping | no |
 | `first_return` | slant range of the nearest ground in the main lobe; not a detection | no |
 | `slant_range` | middle of each range cell | |
+| `meta["sonar_pose"]` | with movement inside the ping: x, y, z, heading, pitch, roll of the sonar, one row each; otherwise None | |
+| `meta["noise_power"]` | noise power per signal sample that `snr_db` led to (linear, same units as `expected_power`, which is the sum over a whole range cell). It changes with the beam: for two antennas on the same receiver, set `snr_db` so that it stays equal | |
 | `meta["scale"]` | true amplitude = `amplitude` × scale, for `number_format="float"` | |
 
 With `normalize=True` (default) every line is divided by its own rms: compare levels only inside one line. Use `normalize=False` to compare runs of one instrument.

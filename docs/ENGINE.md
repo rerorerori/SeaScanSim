@@ -21,7 +21,7 @@ It is geometry, not a detection in the echo. With `range_ambiguity`, `expected_p
 
 | Part | Basis | Status |
 |---|---|---|
-| Ray geometry, shadow, first return, attitude, lever arm | geometry | tested against hand calculations; pitch and slope against a plain sum, 0.02 dB |
+| Ray geometry, shadow, first return, attitude, lever arm | geometry | tested against hand calculations; pitch and slope against a sum over directions, 0.01 dB |
 | Spreading, area, beam integral | integral of the flat bottom | tested, 0.01 dB |
 | Near field of the horizontal beam | Fresnel sum over an unshaded line, its length from the beam width | tested against a sum over elements, 0.05 dB; **length and shading assumed** |
 | Absorption, sound speed | Francois and Garrison 1982; Mackenzie 1981 | tested in `test_physics.py` |
@@ -37,9 +37,10 @@ Random relief is added to rock and mixed cells, to every cell if the sediment sl
 (`map_detail="keep"`) the map itself stays as it is, and the relief gets only what the map cells cannot show: every wave is reduced by what
 bilinear cells already hold. With `map_detail="replace"` the map is first smoothed by 2.5 m and the whole relief fills in that band. Ground without relief keeps the map exactly. Inside an area with relief the
 smoothing w grows from 0 at the edge to 1 at 5 m; the part of the relief that the map could show is scaled by sqrt(w (2 - w)), so that map
-and relief together keep their variance. "keep" is w = 0 everywhere. Objects in smoothed ground are lowered: mark them with `with_objects`.
+and relief together keep their variance, if both have the same spectrum in that band and are independent. "keep" is w = 0 everywhere. Objects in smoothed ground are lowered: mark them with `with_objects`.
 
-Not modelled: vehicle motion inside a ping, refraction, multipath, surface and volume echo, penetration, saturation, absolute source level.
+Not modelled: refraction, multipath, surface and volume echo, penetration, saturation, absolute source level. Movement inside a ping is
+off by default; `Experimental(in_ping=...)` adds it.
 Few scatterers per cell (heavy-tailed speckle) is not modelled either.
 
 ## Experimental switches (`Experimental`)

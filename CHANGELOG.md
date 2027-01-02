@@ -3,6 +3,7 @@
 ## Unreleased
 
 Changed:
+- Settings that lose speckle are refused: `overlap_speckle` needs an antenna of 2 cm or more.
 - The near field of the beam is computed by default. Narrow beams give a weaker and wider echo close by: for 0.21 degrees at 445 kHz by 7.3 dB at
   25 m. `snr_db` and the scale of `normalize=False` now refer to this beam. `near_field=False` brings the old beam back.
 - The depth map is used as it is; random relief is added only where it is finer than the map cells. Before, the map was smoothed by 2.5 m
@@ -16,6 +17,14 @@ Changed:
 - The signal grid changed, so a seed gives another speckle pattern for some combinations of pulse and sample interval.
 
 Fixed:
+- A sonar pitched far over sloping ground: the search for the ground stopped too early (0.03 dB at 45 degrees, 0.85 dB at 65).
+- `overlap_speckle` with an antenna shorter than about 2 cm lost whole pings (NaN, or silence in the fast engine).
+- GeoTIFF maps in feet were read as metres. They are refused now.
+- XTF: pitch, roll, heading and depth include the movement added within the ping; records of one sample work, a range axis of zeros is refused.
+- Wide beams get the width that was asked for (50 degrees gave 51.7).
+- Movement within a ping: a sonar on a boom to the side now moves with the turning vehicle in the beam too.
+- Pings exactly one record apart were refused when the times were rounded; a class named twice in `level_db` is refused; `looks=2.0` works;
+  `Beam.vertical_db` takes a number; the tests run with NumPy 1.
 - Horizontal beams wider than about 50 degrees stopped with an overflow.
 - Echo of a pitched sonar was too weak (0.3 dB at 20 degrees, 1.2 dB at 40), and on ground sloping both ways up to 0.9 dB off.
 - Energy was handed unevenly to the signal samples when a range cell was split into three, five, six or seven parts (up to 1.8 dB for

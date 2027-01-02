@@ -147,10 +147,11 @@ What the tests in this repository show, and you can repeat with `pytest`:
 | Mean echo of flat ground against the closed form, far-field beam, 14–75 m | within 0.001 dB (`examples/flat_seabed.py`) |
 | End of the shadow of a 2 m wall at 25 m range | 31.6 m; geometry gives 31.9 m (`examples/acoustic_shadows.py`, 0.25 m cells) |
 | Near field of the beam against a sum over the elements of the antenna, 12–50 m | within 0.05 dB |
+| Mean echo of flat and sloping ground and a class border, near-field beam, chirp, 15–70 m, against a separate time-domain calculation | within 0.01 dB |
 | Speckle of one look | exponential power, correlation as the pulse demands |
 | Mirrored, turned, shifted and doubled scenes | the echo changes as it must, in both engines |
-| Reference engine against fast engine | echo within 1e-5, at least 99.9 % of labels and shadows equal |
-| Sloping plane with the sonar pitched up to 45° against a plain sum over small squares | within 0.02 dB |
+| Reference engine against fast engine | summed echo difference within 1e-5 of the total, at least 99.9 % of labels and shadows equal |
+| Sloping plane with the sonar pitched up to 65° against a sum over directions | within 0.01 dB (above 45° with 61 rays; 15 rays: 0.06 dB) |
 
 These tests show that the equations are computed correctly. They do not show that the equations describe your sonar. `presets.calibrated`
 was fitted to recordings of one towed 445 kHz sonar, and compared only with areas used in its development. **No independent test
@@ -190,10 +191,18 @@ None of these rows says which images are closest to a real sonar: we have not co
   antennas may be shaded or focused. It costs about 3 s for the first line of a setting, later lines reuse it. `near_field=False` (in
   `Simulator` with a profile, or in `Beam`) keeps the far-field shape everywhere; for the beam above the mean echo is then too strong by
   7.3 dB at 25 m, 4.5 dB at 50 m and 2.5 dB at 75 m. For a 1° beam the error is below 0.3 dB from 12 m on.
+- `horizontal_deg` is the one-way width between the -3 dB points. Makers give one-way or two-way widths, often without saying which
+  ([EdgeTech 2005](https://www.edgetech.com/wp-content/uploads/2019/07/app_note_beamwidth.pdf)). Multiply a two-way width by 1.39 first. The data
+  sheet behind the 0.21° of the Klein profile does not say; if it is two-way, the antenna is 0.59 m instead of 0.81 m and the near field
+  takes 4.7 dB at 25 m instead of 7.3 dB.
 - An output sample is the signal at one moment, not a mean over its range cell. With a short pulse and few samples (50 µs at 1024 samples
   over 100 m: the pulse covers 38 % of a cell) a small bright object can fall between two samples. Real recorders may average; we do not know.
 - The receive filter has the ideal shape of the pulse, and its noise is set by `snr_db`. So noise does not follow from bandwidth, and a longer
   pulse does not gain by itself. With `antenna_m` or `taper` the noise stays that of the plain beam.
+- Pitched far towards falling ground the beam grazes it, and 15 rays are not enough: 8 dB off at 72° over a slope of 0.21, 0.6 dB with
+  61 rays (`Numerics(61)`). Survey attitudes of a few degrees are not affected.
+- The beam is computed at the centre frequency. A tone burst that starts and stops in no time has a very wide spectrum and returns more:
+  for 50 µs and a 0.81 m antenna 1.0 dB at 15 m, 0.3 dB at 70 m. With a rise time of 2 µs less than 0.1 dB is left.
 - The moving near-field beam is experimental and needs many rays; the engine warns when there are too few.
 - `mode="legacy_v4"` repeats an older engine. Its rock brightness varies at random from cell to cell; do not train networks on it.
 
@@ -201,8 +210,8 @@ None of these rows says which images are closest to a real sonar: we have not co
 
 ```bash
 pip install ".[test]"
-pytest tests/quick          # about a minute
-pytest                      # everything, 20 to 40 minutes on a processor
+pytest tests/quick          # two to four minutes
+pytest                      # everything; 12 minutes in five parallel parts on a fast laptop, over an hour on a slow machine
 ```
 
 ## Citation

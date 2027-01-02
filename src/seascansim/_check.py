@@ -14,6 +14,8 @@ def number(owner, name, low=-math.inf, high=math.inf, above=None, none=False, wh
         limits = [f"greater than {above:g}"] if above is not None else [f"at least {low:g}"] if low > -math.inf else []
         limits += [f"at most {high:g}"] if high < math.inf else []
         raise ValueError(f"{name} must be {'a whole number ' if whole else ''}{' and '.join(limits)}, got {v!r}")
+    if whole:
+        object.__setattr__(owner, name, int(v))                  # 2.0 is taken as 2
 
 
 def numbers_of(owner, name, count=None):

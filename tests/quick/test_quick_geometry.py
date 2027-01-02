@@ -11,7 +11,9 @@ import torch
 import seascansim as ss
 from seascansim import physics
 
-SINC4_INT = float(np.trapezoid(np.sinc(np.linspace(-1.0, 1.0, 4001)) ** 4, np.linspace(-1.0, 1.0, 4001)))
+trapezoid = getattr(np, "trapezoid", None) or np.trapz              # NumPy before 2.0
+
+SINC4_INT = float(trapezoid(np.sinc(np.linspace(-1.0, 1.0, 4001)) ** 4, np.linspace(-1.0, 1.0, 4001)))
 
 
 def _scene(z, cls, cell_m=1.0, c=1500.0, fslope=(0.09, 0.55, 0.18, -0.14)):

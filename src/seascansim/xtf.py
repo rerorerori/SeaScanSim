@@ -46,8 +46,8 @@ def write_xtf(path, image, track, sound_speed_m_s, frequency_khz, beam_deg=0.0, 
     if sides != 2 or n != len(track.x):
         raise ValueError("needs a two-sided record and its own track")
     r = np.asarray(image.slant_range, float)
-    step = np.diff(r)
-    if not np.allclose(step, step[0], rtol=1e-3) or abs(r[0]) > 1.01 * step[0]:
+    step = np.diff(r) if ns > 1 else 2 * r                        # one sample: the middle of a cell that starts at the sonar
+    if not np.isfinite(r).all() or not step[0] > 0 or not np.allclose(step, step[0], rtol=1e-3) or not 0 <= r[0] <= 1.01 * step[0]:
         raise ValueError("XTF needs equal range steps from the sonar outwards")
     if not np.isfinite(a).all():
         raise ValueError("the amplitude has gaps")
@@ -56,7 +56,11 @@ def write_xtf(path, image, track, sound_speed_m_s, frequency_khz, beam_deg=0.0, 
     raw = np.clip(np.rint(a * factor), 0, 65535).astype("<u2")
     raw[:, 0] = raw[:, 0, ::-1].copy()                            # port is stored from far to near
 
-    sonar_x, sonar_y, sonar_z = sonar_position(track, getattr(image, "meta", {}).get("lever_m", (0.0, 0.0, 0.0)))
+    meta = getattr(image, "meta", {})
+    sonar_x, sonar_y, sonar_z = sonar_position(track, meta.get("lever_m", (0.0, 0.0, 0.0)))
+    heading, pitch, roll = track.heading, track.pitch, track.roll
+    if meta.get("sonar_pose") is not None:                        # movement within the ping was added to that of the track
+        sonar_x, sonar_y, sonar_z, heading, pitch, roll = meta["sonar_pose"]
     place = lambda x, y: (x, y) if origin_lat_lon is None else to_lat_lon(x, y, origin_lat_lon)[::-1]
     (east, north), (sonar_east, sonar_north) = place(track.x, track.y), place(sonar_x, sonar_y)
     head = bytearray(1024)
@@ -84,7 +88,7 @@ def write_xtf(path, image, track, sound_speed_m_s, frequency_khz, beam_deg=0.0, 
             struct.pack_into("<f", b, 152, travel[i])
             struct.pack_into("<dd", b, 160, sonar_north[i], sonar_east[i])
             struct.pack_into("<ff", b, 192, -sonar_z[i], float(np.ravel(image.altitude[i])[0]))
-            struct.pack_into("<fff", b, 204, track.pitch[i], track.roll[i], track.heading[i] % 360)
+            struct.pack_into("<fff", b, 204, pitch[i], roll[i], heading[i] % 360)
             gap = float(t[min(i + 1, n - 1)] - t[min(i, n - 2)]) if n > 1 else 0.0
             for k in range(2):
                 o = 256 + k * (64 + 2 * ns)

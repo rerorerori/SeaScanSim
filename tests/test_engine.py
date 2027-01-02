@@ -28,6 +28,8 @@ from seascansim.physics import _Ground, _receive, render
 from seascansim.profiles import MissingValue
 from seascansim.waveform import Chirp, ToneBurst, range_correlation
 
+trapezoid = getattr(np, "trapezoid", None) or np.trapz              # NumPy before 2.0
+
 FLAT = Seabed(sediment_slope_deg=0.0, frequency_slope=(0.0, 0.0, 0.0, 0.0))
 H = 20.0
 
@@ -54,7 +56,7 @@ def test_energy_of_a_flat_bottom_matches_the_integral():
     r, dr = im.slant_range, im.meta["sample_m"]
     lam = 1500 / 400e3
     null = math.asin(lam / ins.beam.aperture(lam))
-    power = lambda a: np.trapezoid(np.sinc(ins.beam.aperture(lam) / lam * np.sin(a)) ** 4, a)
+    power = lambda a: trapezoid(np.sinc(ins.beam.aperture(lam) / lam * np.sin(a)) ** 4, a)
     beam = power(np.linspace(-null, null, 20001))                 # the engine stops at the first nulls
     assert beam / power(np.linspace(-0.5, 0.5, 400001)) > 0.98    # and loses less than 0.1 dB there
     keep = r > 25
@@ -197,12 +199,12 @@ def test_near_field_beam_joins_the_far_field_and_is_wide_when_close():
     def total(rr):                                                # separate integral with its own grid
         s = np.linspace(-length / 2, length / 2, 1501)
         x = np.linspace(-6 * length, 6 * length, 1201)
-        f = np.trapezoid(np.exp(1j * np.pi / lam / rr * (x[:, None] - s) ** 2), s, axis=1) / length
-        return np.trapezoid(abs(f) ** 4, x)
+        f = trapezoid(np.exp(1j * np.pi / lam / rr * (x[:, None] - s) ** 2), s, axis=1) / length
+        return trapezoid(abs(f) ** 4, x)
 
     for i in (300, 600, 990):
         ang = np.linspace(-0.02, 0.02, 20001)
-        want = total(r[i]) / (r[i] * np.trapezoid(ins.beam.horizontal_power(np.sin(ang), lam), ang))
+        want = total(r[i]) / (r[i] * trapezoid(ins.beam.horizontal_power(np.sin(ang), lam), ang))
         assert b[i - 5:i + 5].sum() / a[i - 5:i + 5].sum() == pytest.approx(want, rel=0.06)
 
 

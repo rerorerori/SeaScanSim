@@ -12,7 +12,6 @@ import torch
 
 class AcceleratedOverlapSpeckle:
     """Speckle shared between pings, see aperture.Speckle."""
-    STEP = 0.02
 
     def __init__(
         self,
@@ -34,6 +33,7 @@ class AcceleratedOverlapSpeckle:
         self.k = 4.0 * math.pi / self.wavelength
         self.length = float(length)
         self.taper = str(taper)
+        self.STEP = ss_mod.aperture.Speckle.step_for(self.length)
         self.seed = seed
         self.j = np.arange(-int(self.length / 2.0 / self.STEP) - 1, int(self.length / 2.0 / self.STEP) + 2)
         self.K_len = len(self.j)
@@ -133,14 +133,14 @@ class AcceleratedOverlapSpeckle:
                     kq = np.interp(m_pos[q], mg, w.real, 0.0, 0.0) + 1j * np.interp(m_pos[q], mg, w.imag, 0.0, 0.0)
                     kq = kq * np.exp(1j * self.k * tu_c[q, b] * m_pos[q])
                     nrm = float(np.sqrt((np.abs(kq) ** 2).sum()))
-                    K_mat[q] = (kq / max(nrm, 1e-12)).astype(np.complex64)
+                    K_mat[q] = (kq / nrm).astype(np.complex64)
             else:
                 for q in range(m_c):
                     mg, w = self._get_kernel(b, float(sh_c[q, b]))
                     kq = np.interp(m_pos[q], mg, w.real, 0.0, 0.0) + 1j * np.interp(m_pos[q], mg, w.imag, 0.0, 0.0)
                     kq = kq * np.exp(1j * self.k * tu_c[q, b] * m_pos[q])
                     nrm = float(np.sqrt((np.abs(kq) ** 2).sum()))
-                    K_mat[q] = (kq / max(nrm, 1e-12)).astype(np.complex64)
+                    K_mat[q] = (kq / nrm).astype(np.complex64)
             K_t = torch.from_numpy(K_mat).to(self.dev)
             gathered = self._rows[idx_rows, c0:c1]
             out[:, c0:c1] = torch.einsum("qk,qkc->qc", K_t, gathered)

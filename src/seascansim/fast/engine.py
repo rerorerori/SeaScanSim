@@ -270,12 +270,12 @@ def render_fast(
     prev_t = stream_state.get("prev_t") if stream_state is not None else None
     if prev_t is not None:
         dt0 = float(track.t[0] - prev_t)
-        if dt0 * session.c / 2.0 < rmax:
+        if dt0 * session.c / 2.0 < rmax * (1 - 1e-9):
             raise ValueError("a ping starts before the previous record ends")
         step = np.r_[dt0, np.diff(track.t)] * session.c / 2.0
     else:
         step = np.r_[np.inf, np.diff(track.t)] * session.c / 2.0
-    if n > 1 and step[1:].min() < rmax:
+    if n > 1 and step[1:].min() < rmax * (1 - 1e-9):
         raise ValueError("a ping starts before the previous record ends")
 
     finite_steps = step[np.isfinite(step)]
@@ -425,6 +425,7 @@ def render_fast(
         base = staticmethod(ground.height)
 
     gproxy = _GProxy()
+    poses, lost = np.empty((6, n)) if move is not None else None, 0
     sum_sq = 0.0
     count_sq = 0
 
@@ -459,7 +460,7 @@ def render_fast(
             if move is not None:
                 s_pose = slice(s.start + pose_offset, s.stop + pose_offset)
                 h, th, ro, xyz, shift, shift_b_chunk, turn_b_chunk = ss_mod.physics._poses(
-                    move, pose_track, s_pose, sg, yy, edges, session.c, dev, gproxy, xyz
+                    move, pose_track, s_pose, sg, yy, edges, session.c, dev, gproxy, xyz, ls
                 )
             sh, ch = torch.sin(h), torch.cos(h)
             st, ct = torch.sin(th), torch.cos(th)
@@ -475,6 +476,8 @@ def render_fast(
             if (alt_chunk_np <= 0).any():
                 raise ValueError("the sonar is below the seabed")
             alt_out[s] = alt_chunk_np
+            if move is not None:
+                poses[:, s] = P_.pose_row(px, py, pz, h, th, ro)
             px0, py0 = px[:, :1], py[:, :1]
 
             e_all = torch.zeros((m, ne), device=dev, dtype=torch.float32)
@@ -491,15 +494,9 @@ def render_fast(
                 st3, ct3 = st[:, None, :], ct[:, None, :]
                 ro3 = ro[:, None, :]
                 px3, py3, pz3 = px[:, None, :], py[:, None, :], pz[:, None, :]
-                a = torch.zeros((m, rays, ne), device=dev, dtype=torch.float64)
-                z = (pz - under)[:, None, :].expand(m, rays, ne)
-                for _it in range(4):
-                    slant = torch.sqrt(yy3 * yy3 + z * z + a * a)
-                    off = u3 * (slant * session.tan_theta + session.margin if wide else slant * session.sin_theta)
-                    a = (z * st3 + off) / ct3
-                    x_ = px3 + a * sh3 + (sg * yy3) * ch3
-                    y_ = py3 + a * ch3 - (sg * yy3) * sh3
-                    z = pz3 - ground.height(x_, y_).double()
+                a, z, x_, y_, left = P_.on_ground(ground.height, (pz - under)[:, None, :].expand(m, rays, ne), px3, py3, pz3, yy3, sg, sh3, ch3,
+                                                  st3, ct3, u3, session.tan_theta if wide else session.sin_theta, session.margin)
+                lost += left.sum()
                 lab = ground.label(x_, y_)
                 d_step = 0.1
                 x2 = x_ + d_step * sh3
@@ -566,15 +563,9 @@ def render_fast(
             else:
                 first_t = torch.full((m,), float("inf"), device=dev, dtype=torch.float64)
                 for q in range(rays):
-                    a = torch.zeros((m, ne), device=dev, dtype=torch.float64)
-                    z = (pz - under).expand(m, ne)
-                    for _it in range(4):
-                        slant = torch.sqrt(yy * yy + z * z + a * a)
-                        off = session.u_t[q] * (slant * session.tan_theta + session.margin if wide else slant * session.sin_theta)
-                        a = (z * st + off) / ct
-                        x_ = px + a * sh + (sg * yy) * ch
-                        y_ = py + a * ch - (sg * yy) * sh
-                        z = pz - ground.height(x_, y_).double()
+                    a, z, x_, y_, left = P_.on_ground(ground.height, (pz - under).expand(m, ne), px, py, pz, yy, sg, sh, ch, st, ct,
+                                                      session.u_t[q], session.tan_theta if wide else session.sin_theta, session.margin)
+                    lost += left.sum()
                     lab = ground.label(x_, y_)
                     d_step = 0.1
                     x2, y2 = x_ + d_step * sh, y_ + d_step * ch
@@ -741,7 +732,9 @@ def render_fast(
     t_s0 = time.perf_counter() if do_prof else 0.0
     scale = (math.sqrt(sum_sq / max(count_sq, 1)) or 1.0) if normalize else session.fixed_scale
 
+    P_.warn_lost(int(lost), n * n_sides * rays * ne)
     meta = dict(
+        sonar_pose=poses,
         instrument=ins.name, lever_m=tuple(ins.lever_m), assumptions=ins.assumptions, experimental=exp.used(),
         sound_speed=session.c, sample_m=session.dr, frequency_khz=session.f / 1e3,
         seed=seed, normalized=bool(normalize), scale=float(scale),

@@ -430,7 +430,7 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
     de = dr / sub
     fold = experimental.range_ambiguity
     step = np.r_[np.inf, np.diff(track.t)] * c / 2
-    if n > 1 and step[1:].min() < rmax:
+    if n > 1 and step[1:].min() < rmax * (1 - 1e-9):             # 0.3 - 0.2 is not exactly 0.1
         raise ValueError("a ping starts before the previous record ends")
     far = rmax + (step[1:].max() if fold and n > 1 else 0.0)
     ne, keep = int(math.ceil(far / de)), ns * sub
@@ -481,6 +481,7 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
     sight = np.full((n, len(sides), ns), np.nan, np.float32) if soft_labels else None
     gx, gy = np.full((n, len(sides), ns), np.nan), np.full((n, len(sides), ns), np.nan)
     first, alt = np.full((n, len(sides)), np.nan), np.empty(n)
+    poses, lost = np.empty((6, n)) if move is not None else None, 0
     for k, sg in enumerate(sides):
         carry = torch.zeros(1, ne, device=dev)
         for i in range(0, n, chunk):
@@ -489,7 +490,7 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
             xyz = [v[s][:, None] for v in pos]
             shift = None
             if move is not None:
-                h, th, ro, xyz, shift, shift_b[s, k], turn_b[s, k] = _poses(move, track, s, sg, yy, edges, c, dev, ground, xyz)
+                h, th, ro, xyz, shift, shift_b[s, k], turn_b[s, k] = _poses(move, track, s, sg, yy, edges, c, dev, ground, xyz, ls)
             sh, ch, st, ct, sr, cr = (g(a) for a in (h, th, ro) for g in (torch.sin, torch.cos))
             # lever arm: roll, then pitch, then heading
             right, down = ls * cr - ld * sr, ls * sr + ld * cr
@@ -500,6 +501,8 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
             if bool((pz - under <= 0).any()):
                 raise ValueError("the sonar is below the seabed")
             alt[s] = (pz - under)[:, 0].cpu().numpy()
+            if move is not None:
+                poses[:, s] = pose_row(px, py, pz, h, th, ro)
             m, px0, py0 = len(px), px[:, :1], py[:, :1]
             e_all = torch.zeros(m, ne, device=dev)
             by_class = torch.zeros(len(CLASSES), m, ns, device=dev)
@@ -508,14 +511,9 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
             nearest = torch.full((m,), float("inf"), device=dev, dtype=torch.float64)
             area = torch.zeros(2, m, ns, device=dev) if soft_labels else None
             for q in range(rays):
-                a = torch.zeros(m, len(yy), device=dev, dtype=torch.float64)
-                z = (pz - under).expand(m, len(yy))
-                for it in range(4):                               # patch seen at angle psi from the antenna normal
-                    slant = torch.sqrt(yy**2 + z**2 + a**2)
-                    off = u[q] * (slant * math.tan(theta) + margin if wide else slant * math.sin(theta))
-                    a = (z * st + off) / ct
-                    x_, y_ = px + a * sh + sg * yy * ch, py + a * ch - sg * yy * sh
-                    z = pz - ground.base(x_, y_).double()
+                a, z, x_, y_, left = on_ground(ground.base, (pz - under).expand(m, len(yy)), px, py, pz, yy, sg, sh, ch, st, ct,
+                                               u[q], math.tan(theta) if wide else math.sin(theta), margin)
+                lost += int(left.sum())
                 lab = w.label(x_, y_)
                 d = 0.1                                           # along-track slope from a second line of ground points
                 x2, y2 = x_ + d * sh, y_ + d * ch
@@ -589,6 +587,7 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
             power[s, k] = e_all[:, :keep].cpu().numpy()
     parts = dict(label=label, shadow=shadow, x=gx, y=gy, first_return=first, altitude=alt, class_share=share, visible_share=sight)
     warn_outside(w, gx, gy)
+    warn_lost(lost, n * len(sides) * rays * len(yy))
     speckle = None
     if experimental.overlap_speckle:
         along = np.r_[0.0, np.cumsum(np.hypot(np.diff(track.x), np.diff(track.y)))]
@@ -597,10 +596,53 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
     im = _receive(scene, ins, track, seed, power, parts, experimental, c, dt, sub, alpha, lam, sides,
                   float(ground.power[SEDIMENT]), numerics, speckle, edges, normalize)
     im.meta["numerics"] = (numerics.rays, numerics.sub)
+    im.meta["sonar_pose"] = poses
     return im
 
 
-def _poses(move, track, s, sg, yy, edges, c, dev, ground, xyz):
+RAY_M, RAY_STEPS = 2e-4, 16
+
+
+def on_ground(height, start, px, py, pz, yy, sg, sh, ch, st, ct, u, slope, margin):
+    """Where the cone of one ray direction meets the ground at every distance yy to the side: a, the distance ahead, z, the depth below
+    the sonar, and the position. Solves a = (z(a) sin pitch + offset(a)) / cos pitch by secant steps, every patch by itself until it
+    is right to RAY_M, so the result does not depend on what else is computed with it. left: patches where that did not work, as
+    at cliffs; they stay on the ground, a little off their direction."""
+    a, z, busy, old = torch.zeros_like(start), start, None, None
+    goal = lambda: (z * st + u * (torch.sqrt(yy**2 + z**2 + a**2) * slope + margin)) / ct
+    place = lambda: (px + a * sh + sg * yy * ch, py + a * ch - sg * yy * sh)
+    a = goal()
+    x, y = place()
+    z = pz - height(x, y).double()
+    for _ in range(RAY_STEPS):
+        g = goal()
+        gap = g - a
+        busy = gap.abs() > RAY_M
+        if not bool(busy.any()):
+            break
+        q = torch.zeros_like(a)
+        if old is not None:
+            da = a - old[0]
+            q = torch.where(da.abs() > 1e-9, (g - old[1]) / torch.where(da.abs() > 1e-9, da, torch.ones_like(da)), q).clamp(-4.0, 0.75)
+        old = a, g
+        a = torch.where(busy, a + gap / (1 - q), a)
+        x, y = place()
+        z = pz - height(x, y).double()
+    return a, z, x, y, busy
+
+
+def pose_row(px, py, pz, h, th, ro):
+    """x, y, z and heading, pitch, roll (degrees) of the sonar when the echo from straight below is half way."""
+    return np.stack([v[:, 0].cpu().numpy() for v in (px, py, pz, *(torch.rad2deg(q) for q in (h, th, ro)))])
+
+
+def warn_lost(lost, total):
+    if lost > 0.01 * total:
+        warnings.warn(f"{100 * lost / total:.0f} % of the ray directions found no single point on the ground: the sonar is pitched so far, or "
+                      "the ground so steep, that levels there are not reliable", stacklevel=3)
+
+
+def _poses(move, track, s, sg, yy, edges, c, dev, ground, xyz, starboard=0.0):
     """Pose halfway between transmission and reception for every ground distance, and how far the footprint moves meanwhile."""
     under = ground.base(xyz[0], xyz[1]).double()
     high = (xyz[2] - under)[:, 0].cpu().numpy()[:, None]
@@ -621,7 +663,7 @@ def _poses(move, track, s, sg, yy, edges, c, dev, ground, xyz):
         t = t0 + 2 * r / c
         h0, h1 = angle("yaw", t0 + 0 * t), angle("yaw", t)
         (x0, y0, _), (x1, y1, _) = place(t0 + 0 * t), place(t)
-        return (x1 - x0) * np.sin(h0) + (y1 - y0) * np.cos(h0) - sg * d * (h1 - h0) \
+        return (x1 - x0) * np.sin(h0) + (y1 - y0) * np.cos(h0) - (sg * d + starboard) * (h1 - h0) \
             + high * (angle("pitch", t) - angle("pitch", t0 + 0 * t))
 
     mid = t0 + np.hypot(dist, high) / c

@@ -24,6 +24,8 @@ class Scattering:
     def __post_init__(self):
         number(self, "exponent", 0)
         levels = dict(self.level_db)
+        if len(levels) != len(tuple(self.level_db)):
+            raise ValueError("level_db names a class twice")
         if set(levels) != {SEDIMENT, MIXED, ROCK, MUD, UNKNOWN} or not np.isfinite(list(levels.values())).all():
             raise ValueError("level_db needs one finite level for each of the classes 0, 1, 2, 3 and 255")
 
@@ -99,6 +101,8 @@ def _read_grid(path):
                 raise ValueError(f"{path}: north-up raster with square cells needed")
             if d.crs is not None and d.crs.is_geographic:
                 raise ValueError(f"{path}: coordinates are in degrees; reproject to metres first")
+            if d.crs is not None and d.crs.is_projected and abs(d.crs.linear_units_factor[1] - 1) > 1e-9:
+                raise ValueError(f"{path}: coordinates are in {d.crs.linear_units_factor[0]}; reproject to metres first")
             return d.read(1, masked=True).astype(float).filled(np.nan), t.a, t.c, t.f, None
     if low.endswith(".npz"):
         with np.load(path, allow_pickle=False) as d:
