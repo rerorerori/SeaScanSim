@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from seascansim import MUD, ROCK, SEDIMENT, Beam, Instrument, Receiver, Recording, Scattering, Scene, Seabed, Simulator, Trajectory, World
-from seascansim.physics import CLASSES, render
+from seascansim.physics import CLASSES, Numerics, render
 from seascansim.waveform import ToneBurst
 
 LAM = 1500 / 445e3
@@ -87,7 +87,7 @@ def test_shares_mix_at_a_border_and_visibility_falls_behind_a_wall():
     assert np.nanmin(im.visible_share) >= 0 and np.nanmax(im.visible_share) <= 1 + 1e-6
     c = np.zeros((60, 260), "u1")
     c[30:] = ROCK
-    im = render(Scene(World(np.full(c.shape, -20.0, "f4"), c, 1.0, 0.0, 60.0), FLAT), line(3, y=29.7), instrument(), soft_labels=True)
+    im = render(Scene(World(np.full(c.shape, -20.0, "f4"), c, 1.0, 0.0, 60.0), FLAT), line(3, y=29.7), instrument(), soft_labels=True, numerics=Numerics(31))
     mid = im.class_share[1, :, 300:]                              # the second ping stands on the border
     bright = 10**0.8                                              # rock returns 8 dB more, and the share is one of power
     assert abs(mid[..., CLASSES.index(ROCK)] - bright / (1 + bright)).max() < 0.05 and abs(mid.sum(-1) - 1).max() < 1e-5

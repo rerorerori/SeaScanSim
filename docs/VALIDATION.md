@@ -13,6 +13,7 @@ They need no recordings and run with `pytest`.
 | `test_motion.py` | separate integrals for a turning antenna |
 | `test_xtf.py` | the library pyxtf |
 | `quick/test_quick_review.py` | a plain sum over small squares for a pitched sonar over sloping ground (within 0.02 dB), energy of every part of a range cell, pulse length |
+| `quick/test_quick_near.py` | a sum over the elements of an antenna with exact distances |
 | `quick/` | a selection of the above in about a minute, and relations such as mirrored and turned scenes |
 
 The tests were also tried on broken copies of the code, with 28 faults that were chosen by others after the tests had been frozen. The quick

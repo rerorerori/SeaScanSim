@@ -11,6 +11,7 @@ Without InPing, sonar and vehicle stand still during a ping. No multipath, refra
 import math
 import warnings
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from types import SimpleNamespace
 
 import numpy as np
@@ -148,7 +149,7 @@ def _at(t, tk, v):
 @dataclass(frozen=True)
 class Experimental:
     """Models that did not pass, or have not had, an independent test. All off by default."""
-    near_field_beam: bool = False            # two-way Fresnel pattern of the line antenna instead of the far field
+    near_field_beam: bool = False            # the near field with antenna_m and taper; without them Beam(near_field=True) does it
     antenna_m: float | None = None           # antenna length for the two items around this line. None: from the beam width
     taper: str = "uniform"
     overlap_speckle: bool = False            # neighbouring pings share scatterers where their antenna positions overlap
@@ -204,12 +205,17 @@ class Image:
 
 def _two_way_table(lam, nodes, half, u, length, taper, dev):
     """Two-way Fresnel power on (range, ray), averaged over the along-track cell of each ray, so the energy is exact."""
-    n = len(u)
+    return torch.tensor(_two_way(lam, tuple(nodes), tuple(half), len(u), length, taper), device=dev, dtype=torch.float32)
+
+
+@lru_cache(maxsize=8)                         # takes seconds, and every line of a survey needs the same one
+def _two_way(lam, nodes, half, n, length, taper):
     fine = (np.arange(n * 40) + 0.5) / (n * 40) * 2 - 1
     out = [(abs(aperture.field(max(r, 0.3), fine * h, lam, length, taper)) ** 4).reshape(n, 40).mean(1) for r, h in zip(nodes, half)]
-    return torch.tensor(np.array(out), device=dev, dtype=torch.float32)
+    return np.array(out)
 
 
+WIDE_BEAM = "movement within a ping and near_field_beam need a horizontal beam narrower than about 48 degrees"
 WIDE, FINE = 2.0, 401                        # one-way table: covers +-WIDE half windows with FINE nodes
 
 
@@ -440,8 +446,9 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
     broad = {"uniform": 1.0, "taylor": 1.45, "hann": 2.0, "gauss": 2.0}[experimental.taper]
     theta = math.asin(min(1.0, broad * lam / length))
     rays, move = numerics.rays, experimental.in_ping
-    margin = 0.75 * length if experimental.near_field_beam else 0.0
-    if experimental.near_field_beam and move is not None:
+    near = experimental.near_field_beam or ins.beam.has_near_field(lam)
+    margin = 0.75 * length if near else 0.0
+    if near and move is not None:
         good = rays_reach_from(rays, length, lam, broad)
         lowest = float((torch.tensor(track.z, device=dev) - ground.base(*(torch.tensor(q, device=dev, dtype=torch.float32)[:, None]
                                                                           for q in (track.x, track.y)))[:, 0]).min())
@@ -449,18 +456,20 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
             warnings.warn(f"{rays} rays may undersample the near-field beam of a moving sonar nearer than {good:.0f} m: too few rays make "
                           f"the fading several times too strong or give it the wrong sign. {rays_needed(max(lowest, 0.3), length, lam, broad)}"
                           f" rays agree with a direct sum to 0.1 dB from the lowest altitude ({lowest:.0f} m) on", stacklevel=2)
+    if (near or move is not None) and theta > 1.3:
+        raise ValueError(WIDE_BEAM)
     u = torch.tensor(numerics.u(), device=dev)
     if numerics.sub > 1:
-        ground.mark_borders(de + 2 / rays * (far * math.tan(theta) + margin))
+        ground.mark_borders(de + 2 / rays * (far * (math.tan(theta) if near or move is not None else math.sin(theta)) + margin))
     alpha = scene.water.absorption(f / 1e3)
     table = one = None
-    if experimental.near_field_beam or move is not None:
+    if near or move is not None:
         nodes = np.geomspace(0.3, 2 * far, 400)
         half = nodes * math.tan(theta) + margin
         if move is None:
             table = _two_way_table(lam, nodes, half, numerics.u(), length, experimental.taper, dev)
         else:
-            one = _one_way_table(lam, nodes, half, length, experimental.taper, experimental.near_field_beam, dev)
+            one = _one_way_table(lam, nodes, half, length, experimental.taper, near, dev)
         nodes_t = torch.tensor(np.log(nodes), device=dev)
     wide = table is not None or one is not None
     edges = np.r_[0.0, np.geomspace(4.0, max(rmax, 5.0), 25)]     # range bins of the speckle kernel
@@ -638,9 +647,13 @@ def _reference_power(ins, scene, c, lam, r, cell_m, sand, u, ideal=False):
     """Echo power per range cell of a flat sand bottom seen at 45 degrees from range r, beam axis on the bottom.
     ideal: ground without angle dependence and water without absorption."""
     sin_t = min(1.0, lam / ins.beam.aperture(lam))
-    beam = np.mean(ins.beam.horizontal_power(u * sin_t, lam)) * 2 * sin_t
+    width = np.mean(ins.beam.horizontal_power(u * sin_t, lam)) * 2 * sin_t * r
+    if ins.beam.has_near_field(lam):
+        length = ins.beam.aperture(lam)
+        half = r * math.tan(math.asin(sin_t)) + 0.75 * length
+        width = np.mean(_two_way(lam, (r,), (half,), len(u), length, "uniform")) * 2 * half
     a = 0.0 if ideal else scene.water.absorption(ins.waveform.center_hz / 1e3)
-    return sand * 0.5 ** (0.0 if ideal else scene.scattering.exponent / 2) * beam * r * cell_m * 2**0.5 * r**-4.0 * 10 ** (-2 * a * r / 10)
+    return sand * 0.5 ** (0.0 if ideal else scene.scattering.exponent / 2) * width * cell_m * 2**0.5 * r**-4.0 * 10 ** (-2 * a * r / 10)
 
 
 def _noise_power(ins, scene, c, lam, cell_m, sand, u):

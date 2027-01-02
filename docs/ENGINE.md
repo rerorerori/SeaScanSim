@@ -23,6 +23,7 @@ It is geometry, not a detection in the echo. With `range_ambiguity`, `expected_p
 |---|---|---|
 | Ray geometry, shadow, first return, attitude, lever arm | geometry | tested against hand calculations; pitch and slope against a plain sum, 0.02 dB |
 | Spreading, area, beam integral | integral of the flat bottom | tested, 0.01 dB |
+| Near field of the horizontal beam | Fresnel sum over an unshaded line, its length from the beam width | tested against a sum over elements, 0.05 dB; **length and shading assumed** |
 | Absorption, sound speed | Francois and Garrison 1982; Mackenzie 1981 | tested in `test_physics.py` |
 | Tone burst, chirp, matched filter | signal theory | tested: width, delay, sample correlation |
 | Speckle | many scatterers per cell, circular Gaussian | tested: 31.0 dB^2, skewness -1.14 |
@@ -45,7 +46,7 @@ Few scatterers per cell (heavy-tailed speckle) is not modelled either.
 
 | Switch | Why it is not a default |
 |---|---|
-| `near_field_beam` | Uniform unshaded line, aperture derived from the beam width; the real aperture and shading are unknown |
+| `near_field_beam` | The near field itself is on by default (`Beam.near_field`). This switch adds `antenna_m` and `taper`, for which no device gives values. The noise stays that of the plain beam |
 | `range_ambiguity` | Geometry is sound, but the vertical pattern that sets its strength is unknown |
 | `ping_gain_db` | Statistical; its cause is unknown and no version passed the acceptance test on recordings |
 

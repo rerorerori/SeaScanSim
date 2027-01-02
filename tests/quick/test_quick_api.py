@@ -16,7 +16,7 @@ STABLE = {
     ss.Trajectory.above_bottom: "world x y altitude heading ping_s pitch roll",
     ss.Trajectory.from_csv: "path ping_times",
     ss.Scene.from_bathymetry: "path classes kw",
-    ss.Beam: "horizontal_deg vertical_deg tilt_deg vertical_floor_db",
+    ss.Beam: "horizontal_deg vertical_deg tilt_deg vertical_floor_db near_field",
     ss.Receiver: "snr_db snr_range_m looks tvg gain_slope_db_m snr_reference",
     ss.Recording: "samples sample_s max_range_m number_format bits uint_median",
     ss.Instrument: "name waveform beam receiver recording lever_m assumptions",

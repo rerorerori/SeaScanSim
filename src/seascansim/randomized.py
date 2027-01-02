@@ -78,7 +78,7 @@ def draw(survey: int, line: int, duration_s: float, max_range_m=100.0, frequency
     water = Water(temperature_c=v["temperature_c"], depth_m=v["depth_m"])
     lam = water.wavelength(frequency_khz)
     ins = Instrument("randomized", ToneBurst(frequency_khz * 1e3, v["pulse_us"] * 1e-6),
-                     Beam(float(np.degrees(0.8859 * lam / v["antenna_m"])), 40.0, v["tilt_deg"]),
+                     Beam(float(np.degrees(0.8859 * lam / v["antenna_m"])), 40.0, v["tilt_deg"], near_field=False),      # exp holds the near field; snr_db was drawn for the far-field level
                      Receiver(v["snr_db"], looks=v["looks"], tvg="full", gain_slope_db_m=v["gain_slope_db_m"]),
                      Recording(samples, max_range_m=max_range_m), assumptions=("all values drawn at random",))
     exp = Experimental(near_field_beam=True, antenna_m=v["antenna_m"], overlap_speckle=True, in_ping=yaw,

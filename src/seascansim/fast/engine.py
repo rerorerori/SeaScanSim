@@ -106,7 +106,10 @@ class PrecomputedSession:
         self.theta = math.asin(min(1.0, broad * self.lam / self.length))
         self.sin_theta = math.sin(self.theta)
         self.tan_theta = math.tan(self.theta)
-        self.margin = 0.75 * self.length if self.experimental.near_field_beam else 0.0
+        self.near = self.experimental.near_field_beam or ins.beam.has_near_field(self.lam)
+        self.margin = 0.75 * self.length if self.near else 0.0
+        if (self.near or self.experimental.in_ping is not None) and self.theta > 1.3:
+            raise ValueError(ss_mod.physics.WIDE_BEAM)
         self.u_np = self.numerics.u()
         self.u_t = torch.tensor(self.u_np, device=self.dev, dtype=torch.float64)
         self.pat_far_t = torch.tensor(
@@ -168,14 +171,15 @@ class PrecomputedSession:
 
     def ensure_borders(self, far: float):
         if self.numerics.sub > 1:
-            reach = self.de + 2.0 / self.numerics.rays * (far * self.tan_theta + self.margin)
+            wide = self.near or self.experimental.in_ping is not None
+            reach = self.de + 2.0 / self.numerics.rays * (far * (self.tan_theta if wide else self.sin_theta) + self.margin)
             if reach > self._borders_reach:
                 self.ground.mark_borders(reach)
                 self._borders_reach = reach
 
     def ensure_beam_tables(self, far: float):
         exp = self.experimental
-        if not (exp.near_field_beam or exp.in_ping is not None):
+        if not (self.near or exp.in_ping is not None):
             return
         if self._table_far >= far and (self.table is not None or self.one is not None):
             return
@@ -185,7 +189,7 @@ class PrecomputedSession:
             self.table = self.ss.physics._two_way_table(self.lam, nodes, half, self.u_np, self.length, exp.taper, self.dev)
             self.one = None
         else:
-            self.one = self.ss.physics._one_way_table(self.lam, nodes, half, self.length, exp.taper, exp.near_field_beam, self.dev)
+            self.one = self.ss.physics._one_way_table(self.lam, nodes, half, self.length, exp.taper, self.near, self.dev)
             self.table = None
         self.nodes_t = torch.tensor(np.log(nodes), device=self.dev, dtype=torch.float64)
         self._table_far = far
@@ -289,7 +293,7 @@ def render_fast(
     session.ensure_borders(far)
     session.ensure_beam_tables(far)
 
-    if exp.near_field_beam and exp.in_ping is not None:
+    if session.near and exp.in_ping is not None:
         P, g_ = ss_mod.physics, session.ground
         flat = lambda q: torch.tensor(q, device=dev, dtype=torch.float32)[:, None]
         lowest = max(float((torch.tensor(track.z, device=dev) - g_.reference.base(flat(track.x), flat(track.y))[:, 0]).min()), 0.3)
@@ -307,7 +311,7 @@ def render_fast(
         max_vram_gib=max_vram_gib, requested=chunk_pings if chunk_pings is not None else (64 if is_cuda else 32),
         batch_rays=batch_rays, soft_labels=soft_labels,
         has_relief=(session.ground.relief is not None),
-        near_field_or_inping=(exp.near_field_beam or exp.in_ping is not None),
+        near_field_or_inping=(session.near or exp.in_ping is not None),
         raise_on_oom=is_cuda,
     )
 

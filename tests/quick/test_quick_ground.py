@@ -82,12 +82,12 @@ def test_xtf_angles(tmp_path):
     track = ss.Trajectory(np.arange(n) * 0.2, np.full(n, 100.0), 100 + np.arange(n) * 0.3, np.full(n, -35.0), np.full(n, 30.0), np.full(n, 2.0), np.full(n, -3.0))
     ins = ss.Instrument("q", ss.waveform.ToneBurst(445e3, 40e-6), ss.Beam(0.3, 40.0, 15.0), ss.Receiver(None), ss.Recording(samples=64, max_range_m=60.0))
     im = ss.Simulator(ins).simulate(ss.Scene(world(), ss.Seabed(sediment_slope_deg=0.0)), track, 0, 0, "cpu")
-    write_xtf(tmp_path / "a.xtf", im, track, 1500.0, 445.0)
+    factor = write_xtf(tmp_path / "a.xtf", im, track, 1500.0, 445.0)
     _, packets = pyxtf.xtf_read(str(tmp_path / "a.xtf"))
     p = packets[pyxtf.XTFHeaderType.sonar][2]
     port, starboard = (np.asarray(v, float) for v in p.data)         # port is stored from far to near
     for stored, side in ((port[::-1], 0), (starboard, 1)):
-        want = im.amplitude[2, side] / im.amplitude[2].max() * max(port.max(), starboard.max())
+        want = np.minimum(im.amplitude[2, side].astype(float) * factor, 65535)
         assert np.abs(stored - want).max() <= 1.0
     assert (p.SensorHeading, p.SensorPitch, p.SensorRoll) == pytest.approx((30.0, track.pitch[2], track.roll[2]))
 

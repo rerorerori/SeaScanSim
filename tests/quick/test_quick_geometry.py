@@ -28,7 +28,7 @@ def test_flat_seabed_closed_form_and_absorption(engine):
     dr = Rmax / ns
     sc = _scene(z, cls)
     tr = ss.Trajectory(np.array([0.0]), np.array([80.0]), np.array([80.0]), np.array([-50.0 + H]), np.array([0.0]))
-    ins = ss.Instrument(name="t", waveform=ss.waveform.ToneBurst(f_khz * 1e3, 40e-6), beam=ss.Beam(bh, None, 0.0),
+    ins = ss.Instrument(name="t", waveform=ss.waveform.ToneBurst(f_khz * 1e3, 40e-6), beam=ss.Beam(bh, None, 0.0, near_field=False),
                         recording=ss.Recording(max_range_m=Rmax, samples=ns), receiver=ss.Receiver(snr_db=None))
     im = ss.Simulator(ins, numerics=ss.Numerics(15, 1), normalize=False, engine=engine).simulate(sc, tr, 0, 0, "cpu")
     alpha = sc.water.absorption(f_khz)

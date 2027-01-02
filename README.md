@@ -144,8 +144,9 @@ What the tests in this repository show, and you can repeat with `pytest`:
 
 | Check | Result |
 |---|---|
-| Mean echo of flat ground against the closed form, 14–75 m | within 0.001 dB (`examples/flat_seabed.py`) |
+| Mean echo of flat ground against the closed form, far-field beam, 14–75 m | within 0.001 dB (`examples/flat_seabed.py`) |
 | End of the shadow of a 2 m wall at 25 m range | 31.6 m; geometry gives 31.9 m (`examples/acoustic_shadows.py`, 0.25 m cells) |
+| Near field of the beam against a sum over the elements of the antenna, 12–50 m | within 0.05 dB |
 | Speckle of one look | exponential power, correlation as the pulse demands |
 | Mirrored, turned, shifted and doubled scenes | the echo changes as it must, in both engines |
 | Reference engine against fast engine | echo within 1e-5, at least 99.9 % of labels and shadows equal |
@@ -184,10 +185,11 @@ None of these rows says which images are closest to a real sonar: we have not co
   smooths the map by 2.5 m and puts random relief in its place. That changes rock and mixed ground, and with a
   sediment slope above zero (the default is 5 degrees) everything else too, and lowers
   narrow objects: mark boulders, walls and wrecks with `world.with_objects(mask)`. The engine warns when objects are lowered.
-- By default the beam has its far-field shape at every range. Nearer than about L²/λ (L: length of the antenna) a real unfocused beam is
-  wider and weaker. Our own integral for a uniform antenna of 0.81 m at 445 kHz (0.21°, L²/λ = 197 m): the mean echo is too strong by 7.3 dB
-  at 25 m, 4.5 dB at 50 m and 2.5 dB at 75 m, and the strip that holds 80 % of the echo at 25 m is 0.07 m wide instead of 0.47 m. For a 1°
-  beam the error is below 0.3 dB from 12 m on. `Experimental(near_field_beam=True)` computes the near field.
+- Near field: nearer than about L²/λ (L: length of the antenna) the beam of an unfocused antenna is wider and weaker than its far-field shape.
+  This is computed by default, for a uniform line whose length follows from the beam width: 0.81 m and L²/λ = 197 m for 0.21° at 445 kHz. Real
+  antennas may be shaded or focused. It costs about 3 s for the first line of a setting, later lines reuse it. `near_field=False` (in
+  `Simulator` with a profile, or in `Beam`) keeps the far-field shape everywhere; for the beam above the mean echo is then too strong by
+  7.3 dB at 25 m, 4.5 dB at 50 m and 2.5 dB at 75 m. For a 1° beam the error is below 0.3 dB from 12 m on.
 - An output sample is the signal at one moment, not a mean over its range cell. With a short pulse and few samples (50 µs at 1024 samples
   over 100 m: the pulse covers 38 % of a cell) a small bright object can fall between two samples. Real recorders may average; we do not know.
 - The receive filter has the ideal shape of the pulse, and its noise is set by `snr_db`. So noise does not follow from bandwidth, and a longer

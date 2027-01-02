@@ -12,11 +12,16 @@ from .waveform import Chirp, ToneBurst
 
 @dataclass(frozen=True)
 class Beam:
-    """Same uniform line for transmission and reception. vertical_deg=None: no vertical pattern."""
+    """Same uniform line for transmission and reception. vertical_deg=None: no vertical pattern.
+
+    near_field: nearer than about L^2 / wavelength (L: length of the antenna, here derived from the beam width) the beam is wider and
+    weaker than its far-field shape. False uses the far-field shape at every range: faster for short lines, too strong close by.
+    """
     horizontal_deg: float                    # one way, between the -3 dB points
     vertical_deg: float | None = None        # one way, Gaussian
     tilt_deg: float = 0.0                    # axis below the horizontal
     vertical_floor_db: float = -40.0         # two way; assumed level of the side lobes, a Gaussian has none
+    near_field: bool = True
 
     def __post_init__(self):
         for k in ("horizontal_deg", "vertical_deg"):
@@ -25,10 +30,16 @@ class Beam:
                 raise ValueError(f"{k} must lie between 0 and 180 degrees")
         number(self, "tilt_deg", -90, 90)
         number(self, "vertical_floor_db", high=0)
+        if not isinstance(self.near_field, (bool, np.bool_)):
+            raise ValueError("near_field must be True or False")
 
     def aperture(self, wavelength):
         """Length of an unshaded line with this beam width. Shaded antennas are longer."""
         return 0.8859 * wavelength / math.radians(self.horizontal_deg)
+
+    def has_near_field(self, wavelength):
+        """False too where the near field ends within 0.5 m: such wide beams are the same either way."""
+        return bool(self.near_field) and self.aperture(wavelength) ** 2 / wavelength > 0.5
 
     def horizontal_power(self, sin_angle, wavelength):
         return np.sinc(self.aperture(wavelength) / wavelength * sin_angle) ** 4
@@ -138,10 +149,10 @@ def from_profile(profile, alternative=(), **changes) -> Instrument:
     (named in alternative) or from changes; the result lists every one of them in assumptions.
 
     changes: frequency_khz, bandwidth_khz, pulse_us, window, beam_deg, vertical_beam_deg, tilt_deg, max_range_m, samples,
-    sample_us, looks, tvg, gain_slope_db_m, snr_db, snr_range_m, number_format, bits, lever_m.
+    sample_us, looks, tvg, gain_slope_db_m, snr_db, snr_range_m, number_format, bits, lever_m, near_field.
     """
     p = profile if isinstance(profile, profiles.Profile) else profiles.load(profile)
-    known = {"bandwidth_khz", "window", "sample_us", "looks", "tvg", "gain_slope_db_m", "snr_db", "snr_range_m", "number_format", "bits", "lever_m",
+    known = {"bandwidth_khz", "window", "sample_us", "looks", "tvg", "gain_slope_db_m", "snr_db", "snr_range_m", "number_format", "bits", "lever_m", "near_field",
              "frequency_khz", "pulse_us", "beam_deg", "vertical_beam_deg", "tilt_deg", "max_range_m", "samples"}
     if set(changes) - known:
         raise TypeError(f"unknown settings: {sorted(set(changes) - known)}")
@@ -177,6 +188,7 @@ def from_profile(profile, alternative=(), **changes) -> Instrument:
         notes.append("no vertical beam pattern (not known); echo below the vehicle is then too strong and too sharp")
     else:
         notes.append("vertical beam: Gaussian main lobe with side lobes at -40 dB two way (assumed shape)")
+    notes.append("horizontal beam: unfocused line antenna without shading, its length from the beam width (assumed)")
     if v.get("tvg") is None:
         notes.append("tvg = none (not known)")
     if "snr_db" not in v:
@@ -191,7 +203,7 @@ def from_profile(profile, alternative=(), **changes) -> Instrument:
         raise ValueError(f"max_range_m does not fit a fixed sample interval ({dt:g} us): change samples, or give sample_us=None as well")
     rec = Recording(v["samples"], None if dt is None else dt * 1e-6, None if dt is not None else v["max_range_m"],
                     given("number_format", "float"), given("bits", 16))
-    return Instrument(p.name, wave, Beam(v["beam_deg"], v.get("vertical_beam_deg"), given("tilt_deg", 0.0)),
+    return Instrument(p.name, wave, Beam(v["beam_deg"], v.get("vertical_beam_deg"), given("tilt_deg", 0.0), near_field=given("near_field", True)),
                       Receiver(v["snr_db"], v.get("snr_range_m", 50.0), given("looks", 1),
                                given("tvg", "none"), given("gain_slope_db_m", 0.0)),
                       rec, tuple(given("lever_m", (0.0, 0.0, 0.0))), tuple(notes))

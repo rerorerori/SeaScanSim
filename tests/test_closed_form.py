@@ -32,7 +32,7 @@ def picture(z=None, cell=1.0, n=2, seed=0, samples=1000, rmax=100.0, h=10.0, **r
     z = np.full((400, 400), -50.0, np.float32) if z is None else z
     sc = Scene(World(z, np.zeros(z.shape, np.uint8), cell, 0.0, z.shape[0] * cell), FLAT, sound_speed=1500.0)
     tr = Trajectory.above_bottom(sc.world, np.full(n, 200.0), 200 + 0.5 * np.arange(n), h, 0.0, 0.3)
-    ins = Instrument("test", ToneBurst(400e3, 1e-4), Beam(0.5), Receiver(None, **receiver), Recording(samples, None, rmax))
+    ins = Instrument("test", ToneBurst(400e3, 1e-4), Beam(0.5, near_field=False), Receiver(None, **receiver), Recording(samples, None, rmax))
     return sc, render(sc, tr, ins, seed=seed, normalize=False)
 
 

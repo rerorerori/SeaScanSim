@@ -3,6 +3,8 @@
 ## Unreleased
 
 Changed:
+- The near field of the beam is computed by default. Narrow beams give a weaker and wider echo close by: for 0.21 degrees at 445 kHz by 7.3 dB at
+  25 m. `snr_db` and the scale of `normalize=False` now refer to this beam. `near_field=False` brings the old beam back.
 - The depth map is used as it is; random relief is added only where it is finer than the map cells. Before, the map was smoothed by 2.5 m
   under random relief. `Seabed(map_detail="replace")` brings that back. Images of rock and sloping ground differ from 0.9.0-beta.
 - With "replace", ground without random relief is no longer smoothed, and the smoothing fades in over 5 m.
@@ -14,6 +16,7 @@ Changed:
 - The signal grid changed, so a seed gives another speckle pattern for some combinations of pulse and sample interval.
 
 Fixed:
+- Horizontal beams wider than about 50 degrees stopped with an overflow.
 - Echo of a pitched sonar was too weak (0.3 dB at 20 degrees, 1.2 dB at 40), and on ground sloping both ways up to 0.9 dB off.
 - Energy was handed unevenly to the signal samples when a range cell was split into three, five, six or seven parts (up to 1.8 dB for
   a single part; even ground was not affected).

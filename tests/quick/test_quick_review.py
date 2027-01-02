@@ -1,6 +1,7 @@
 """Faults found by an outside review of version 0.9.0b0. Every test here failed before the repair."""
 import math
 import warnings
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -146,9 +147,11 @@ def test_first_return_is_that_of_the_whole_beam():
 
 
 def test_spreading_holds_below_one_metre():
-    """Halving every length: 1/16 from r^4 and 1/4 of the area, so 4 times the power (absorption is negligible here)."""
-    a = physics.render(flat(cell=0.01), line(1, z=0.4), sonar(samples=200, rng=1.0, pulse=5e-6)).expected_power[0].sum()
-    b = physics.render(flat(cell=0.005), line(1, z=0.2), sonar(samples=200, rng=0.5, pulse=2.5e-6)).expected_power[0].sum()
+    """Halving every length: 1/16 from r^4 and 1/4 of the area, so 4 times the power (absorption is negligible here).
+    Far-field beam: the near field of an antenna does not shrink with the scene."""
+    far = lambda **k: replace(sonar(**k), beam=replace(sonar(**k).beam, near_field=False))
+    a = physics.render(flat(cell=0.01), line(1, z=0.4), far(samples=200, rng=1.0, pulse=5e-6)).expected_power[0].sum()
+    b = physics.render(flat(cell=0.005), line(1, z=0.2), far(samples=200, rng=0.5, pulse=2.5e-6)).expected_power[0].sum()
     assert 10 * math.log10(b / a) == pytest.approx(20 * math.log10(2), abs=0.15)
 
 

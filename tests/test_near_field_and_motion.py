@@ -1,4 +1,6 @@
 """Numerics, near field, shared speckle and movement during a ping, against closed forms."""
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -37,10 +39,12 @@ def flat(n=300, step=0.3, size=400, **kw):
     return s, Trajectory(t, np.full(n, 130.0), 100 + np.arange(n) * step, np.full(n, -10.0), np.zeros(n))
 
 
-def test_still_ping_matches_engine_without_movement():
-    s, tr = flat(8)
-    a = render(s, tr, instrument(), numerics=Numerics(15, 1))
-    b = render(s, tr, instrument(), numerics=Numerics(15, 1),
+@pytest.mark.parametrize("near, rays", [(False, 15), (True, 101)])    # the near field of a moving beam needs its rays: rays_needed
+def test_still_ping_matches_engine_without_movement(near, rays):
+    s, tr = flat(3)
+    ins = replace(instrument(), beam=replace(instrument().beam, near_field=near))
+    a = render(s, tr, ins, numerics=Numerics(rays, 1))
+    b = render(s, tr, ins, numerics=Numerics(rays, 1),
                experimental=Experimental(in_ping=InPing(False, False, False)))
     d = 10 * np.log10(b.expected_power[..., 150:] / a.expected_power[..., 150:])
     assert abs(d).max() < 0.03

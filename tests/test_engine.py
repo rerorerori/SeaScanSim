@@ -49,7 +49,7 @@ def device(wave=None, beam=None, snr=None, samples=1000, rmax=100.0, **kw):
 
 
 def test_energy_of_a_flat_bottom_matches_the_integral():
-    sc, ins = scene(), device()
+    sc, ins = scene(), device(beam=Beam(0.5, near_field=False))
     im = render(sc, line(sc, 2), ins)
     r, dr = im.slant_range, im.meta["sample_m"]
     lam = 1500 / 400e3
@@ -189,7 +189,7 @@ def test_previous_ping_is_folded_to_its_ambiguity_range():
 
 def test_near_field_beam_joins_the_far_field_and_is_wide_when_close():
     sc = scene()
-    ins, exp = device(beam=Beam(0.4)), Experimental(near_field_beam=True)
+    ins, exp = device(beam=Beam(0.4, near_field=False)), Experimental(near_field_beam=True)
     a, b = render(sc, line(sc, 2), ins).expected_power[0, 0], render(sc, line(sc, 2), ins, experimental=exp).expected_power[0, 0]
     r = (np.arange(1000) + 0.5) * 0.1
     lam, length = 1500 / 400e3, ins.beam.aperture(1500 / 400e3)

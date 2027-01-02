@@ -29,6 +29,7 @@ def calibrated(duration_s, max_range_m=100.0, seed=0, motion=True, **kw) -> tupl
     move = InPing(True, True, True, *narrow_yaw(duration_s, k["yaw_rms_deg"], k["yaw_hz"], k["yaw_half_band_hz"], seed)) if motion else None
     exp = Experimental(near_field_beam=True, antenna_m=k["antenna_m"], overlap_speckle=True, in_ping=move)
     kw.setdefault("numerics", Numerics(25))
+    # near_field=False: exp holds the near field, and the noise was set for the far-field level
     sim = Simulator("klein_3000h_445", mode="experimental", experimental=exp, alternative=("pulse_us",), tvg="full",
-                    max_range_m=max_range_m, snr_db=k["snr_db"], looks=k["looks"], gain_slope_db_m=k["gain_slope_db_m"], **kw)
+                    near_field=False, max_range_m=max_range_m, snr_db=k["snr_db"], looks=k["looks"], gain_slope_db_m=k["gain_slope_db_m"], **kw)
     return sim, Scattering(k["levels"])
