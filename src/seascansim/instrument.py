@@ -97,7 +97,7 @@ class Recording:
                 raise ValueError(f"{k} must be positive")
         if self.number_format not in ("float", "block", "uint"):
             raise ValueError("number_format must be 'float', 'block' or 'uint'")
-        if self.number_format != "float" and not (self.bits == int(self.bits) and 2 <= self.bits <= 32):
+        if not (self.bits == int(self.bits) and 2 <= self.bits <= 32):
             raise ValueError("bits must be a whole number from 2 to 32")
         if self.number_format == "uint" and not 0 < self.uint_median < 2**self.bits - 1:
             raise ValueError(f"uint_median {self.uint_median:g} does not fit into {self.bits} bits (largest number {2**self.bits - 1}): "
@@ -163,15 +163,16 @@ def from_profile(profile, alternative=(), **changes) -> Instrument:
         hint = [k for k in lacking if k in p.alternatives]
         raise MissingValue(f"{p.name}: {', '.join(lacking)} not known. Give a value"
                            + (f" or accept the assumption with alternative={tuple(hint)}" if hint else ""))
+    given = lambda k, default: default if v.get(k) is None else v[k]                  # only None stands for "not known"
     f, t = v["frequency_khz"] * 1e3, v["pulse_us"] * 1e-6
-    if v.get("bandwidth_khz"):
+    if v.get("bandwidth_khz") is not None:
         b = v["bandwidth_khz"] * 1e3
-        w = v.get("window") or "hann"
+        w = given("window", "hann")
         if v.get("window") is None:
             notes.append("window = hann (default: the receive filter of this instrument is not known)")
         wave = Chirp(f - b / 2, f + b / 2, t, w)
     else:
-        wave = ToneBurst(f, t, v.get("window") or "rect")
+        wave = ToneBurst(f, t, given("window", "rect"))
     if v.get("vertical_beam_deg") is None:
         notes.append("no vertical beam pattern (not known); echo below the vehicle is then too strong and too sharp")
     else:
@@ -186,9 +187,11 @@ def from_profile(profile, alternative=(), **changes) -> Instrument:
     if v.get("looks") is None:
         notes.append("looks = 1 (ideal single-look receiver)")
     dt = v.get("sample_us")
-    rec = Recording(int(v["samples"]), dt * 1e-6 if dt else None, None if dt else v["max_range_m"],
-                    v.get("number_format") or "float", v.get("bits") or 16)
-    return Instrument(p.name, wave, Beam(v["beam_deg"], v.get("vertical_beam_deg"), v.get("tilt_deg") or 0.0),
-                      Receiver(v["snr_db"], v.get("snr_range_m", 50.0), int(v.get("looks") or 1),
-                               v.get("tvg") or "none", float(v.get("gain_slope_db_m") or 0.0)),
-                      rec, tuple(v.get("lever_m") or (0.0, 0.0, 0.0)), tuple(notes))
+    if dt is not None and "max_range_m" in changes:
+        raise ValueError(f"max_range_m does not fit a fixed sample interval ({dt:g} us): change samples, or give sample_us=None as well")
+    rec = Recording(v["samples"], None if dt is None else dt * 1e-6, None if dt is not None else v["max_range_m"],
+                    given("number_format", "float"), given("bits", 16))
+    return Instrument(p.name, wave, Beam(v["beam_deg"], v.get("vertical_beam_deg"), given("tilt_deg", 0.0)),
+                      Receiver(v["snr_db"], v.get("snr_range_m", 50.0), given("looks", 1),
+                               given("tvg", "none"), given("gain_slope_db_m", 0.0)),
+                      rec, tuple(given("lever_m", (0.0, 0.0, 0.0))), tuple(notes))

@@ -1,4 +1,5 @@
 """Transmitted pulses and the receive filter. Complex baseband, two-way delay in seconds."""
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -16,8 +17,11 @@ WINDOWS = {
 
 
 def _grid(duration_s, fs):
-    n = max(1, int(round(duration_s * fs)))
-    return (np.arange(n) + 0.5) / n - 0.5
+    """Sample steps that touch the pulse: place inside the pulse (-0.5 to 0.5) and amplitude weight. The last step is usually
+    covered in part; its weight keeps the energy, so the pulse has its true length at every sample rate."""
+    a = np.arange(max(1, math.ceil(duration_s * fs - 1e-9)))
+    b = np.minimum(a + 1, duration_s * fs)
+    return (a + b) / 2 / (duration_s * fs) - 0.5, np.sqrt(b - a)
 
 
 @dataclass(frozen=True)
@@ -40,11 +44,12 @@ class Chirp:
     bandwidth_hz = property(lambda s: abs(s.f1_hz - s.f0_hz))
 
     def transmit(self, fs):
-        t = _grid(self.duration_s, fs) * self.duration_s
-        return np.exp(1j * np.pi * (self.f1_hz - self.f0_hz) / self.duration_s * t**2)
+        u, part = _grid(self.duration_s, fs)
+        t = u * self.duration_s
+        return part * np.exp(1j * np.pi * (self.f1_hz - self.f0_hz) / self.duration_s * t**2)
 
     def receive_filter(self, fs):
-        return np.conj(self.transmit(fs) * WINDOWS[self.window](_grid(self.duration_s, fs)))[::-1]
+        return np.conj(self.transmit(fs) * WINDOWS[self.window](_grid(self.duration_s, fs)[0]))[::-1]
 
     def response(self, fs):
         """(delay, response) of a point target; zero delay is the true two-way travel time. Unit energy."""
@@ -72,7 +77,8 @@ class ToneBurst:
 
     def receive_filter(self, fs):
         """Used for noise only: receiver bandwidth taken as that of the pulse."""
-        return WINDOWS[self.window](_grid(self.duration_s, fs)).astype(complex)
+        u, part = _grid(self.duration_s, fs)
+        return (part * WINDOWS[self.window](u)).astype(complex)
 
     def response(self, fs):
         p = self.receive_filter(fs)

@@ -43,8 +43,10 @@ def test_snr_and_tvg_exact():
                         recording=ss.Recording(max_range_m=70.0, samples=128), receiver=ss.Receiver(snr_db=20.0, snr_range_m=50.0, tvg="none"))
     im = ss.Simulator(ins, numerics=ss.Numerics(7, 1), normalize=False).simulate(sc, tr, 42, 0, "cpu")
     k45 = int(np.argmin(np.abs(im.slant_range - 50.0)))
-    snr_meas = 10.0 * math.log10(float(np.mean(im.meta["clean_power"][:, :, k45])) / float(im.meta["noise_power"]))
-    assert abs(snr_meas - 20.0) <= 1.2
+    near = (im.slant_range > 40.0) & (im.slant_range < 65.0)       # every cell as an estimate of the one at 50 m: 2700 values
+    mean = im.expected_power[:, :, near] / im.expected_power[:, :, k45, None]
+    snr_meas = 10.0 * math.log10(float(np.mean(im.meta["clean_power"][:, :, near] / mean)) / float(im.meta["noise_power"]))
+    assert abs(snr_meas - 20.0) <= 0.35
 
     # TVG full + gain_slope deterministic check
     tr1 = ss.Trajectory(np.array([0.0]), np.array([140.0]), np.array([140.0]), np.array([-100.0 + H]), np.array([0.0]))

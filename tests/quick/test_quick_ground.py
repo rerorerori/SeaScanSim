@@ -172,7 +172,7 @@ def test_kept_map_gets_only_relief_it_cannot_show():
     long = lambda z: z.reshape(15, 20, 15, 20).mean((1, 3))        # means over 4 m: shown by the map itself
     assert long(a).std() < 0.35 * long(b).std() and a.std() > 0.05 * b.std()
     n, wave = 1000, 4.0                                            # one wave of 4 m on a 0.1 m tile, map cell 1 m
-    tile = torch.cos(2 * math.pi * torch.arange(n, dtype=torch.float64) * 0.1 / wave)[:, None].expand(n, n)
+    tile = torch.cos(2 * math.pi * torch.arange(n, dtype=torch.float64) * 0.1 / wave)[:, None].expand(n, n).contiguous()
     left = (tile - ss.surface.resolved_part(tile, 0.1, 1.0)).std() / tile.std()
     assert float(left) == pytest.approx(math.sqrt(1 - (math.sin(math.pi / wave) / (math.pi / wave)) ** 4), rel=1e-6)
     with pytest.raises(ValueError, match="map_detail"):

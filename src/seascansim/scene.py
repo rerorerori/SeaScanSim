@@ -1,12 +1,13 @@
 """Scene (seabed, scattering, water) and trajectory of the physics engine, with readers for common files."""
 import csv
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
 
 from ._check import number
 from .config import MIXED, MUD, ROCK, SEDIMENT, UNKNOWN, Seabed
-from .simulate import World
+from .simulate import World, check_classes
 from .water import Water
 
 
@@ -44,6 +45,10 @@ class Scene:
             raise ValueError("sound_speed must be positive")
         for name, low, high in (("temperature_c", -5, 50), ("salinity", 0, 100), ("depth_m", 0, 11000), ("ph", 0, 14)):
             number(self.water, name, low, high)                   # here, because water.py is frozen with legacy_v4
+        t, s = self.water.temperature_c, self.water.salinity
+        if not (-2 <= t <= 30 and 30 <= s <= 40):
+            warnings.warn(f"water of {t:g} degrees and salinity {s:g} lies outside the range of the sound speed formula (-2 to 30 degrees, "
+                          "salinity 30 to 40); sound speed and absorption are extrapolated", stacklevel=3)
 
     def speed(self):
         return self.water.sound_speed() if self.sound_speed is None else self.sound_speed
@@ -56,7 +61,9 @@ class Scene:
         """
         z, cell, x0, y1, c = _read_grid(str(path))
         c = classes if classes is not None else SEDIMENT if c is None else c
-        c = np.full(z.shape, c, np.uint8) if np.ndim(c) == 0 else np.asarray(c, np.uint8)
+        c = np.full(z.shape, c) if np.ndim(c) == 0 else np.asarray(c)
+        check_classes(c)                                          # before uint8 would turn 258 into 2
+        c = c.astype(np.uint8)
         return cls(World(z.astype(np.float32), c, cell, x0, y1), **kw)
 
 

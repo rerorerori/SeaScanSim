@@ -31,7 +31,7 @@ OVER = 4                                     # signal samples per output sample
 @dataclass(frozen=True)
 class Numerics:
     """rays: directions across the main lobe. sub: class samples per patch and direction (sub x sub), used only where a patch
-    touches a class boundary. Numerics(7, 1) reproduces version 9.0. With 15 x 8 the rms energy error of a flat
+    touches a class boundary. With 15 x 8 the rms energy error of a flat
     target is below 1 % from 0.5 m on, 1.5 % at 0.2 m, 3 % at 0.1 m and 6 % at 0.05 m; the peak stays within 5 %.
     """
     rays: int = 15
@@ -75,6 +75,17 @@ def patch_shares(r_cells, extent, counted):
     for k in range(int(count.max()) + 1):
         cell = first + k
         yield cell, ((torch.minimum(lo + extent, cell + 1.0) - torch.maximum(lo, cell.double())).clamp(min=0) / extent).float()
+
+
+def signal_samples(sub):
+    """Signal samples per output sample: a multiple of the energy cells, so that every cell hands on exactly its own energy."""
+    return sub * math.ceil(OVER / sub)
+
+
+def ray_width(u, reach, st, ct, ahead, z, r, rise, tan_or_sin):
+    """Ground covered along the track per unit of u (half beams). The ray meets the ground at a = (z sin(pitch) + u reach) / cos(pitch),
+    with reach = r tan_or_sin + margin; both z and r change with a where the ground rises (rise: slope along the track)."""
+    return reach / (ct + rise * st - u * tan_or_sin * (ahead - z * rise) / r).clamp(min=0.05)
 
 
 def rays_needed(range_m, length, lam, broad=1.0):
@@ -179,7 +190,7 @@ class Image:
     x: np.ndarray
     y: np.ndarray
     slant_range: np.ndarray
-    first_return: np.ndarray                 # pings x 2, m, geometric
+    first_return: np.ndarray                 # pings x 2, m: nearest ground that the main lobe sees, not a detection in the echo
     altitude: np.ndarray
     expected_power: np.ndarray               # before speckle, noise and recorder
     meta: dict = field(default_factory=dict)
@@ -485,6 +496,7 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
             by_class = torch.zeros(len(CLASSES), m, ns, device=dev)
             sx, sy = torch.zeros(m, ns, device=dev, dtype=torch.float64), torch.zeros(m, ns, device=dev, dtype=torch.float64)
             seen = torch.zeros(m, ns, device=dev)
+            nearest = torch.full((m,), float("inf"), device=dev, dtype=torch.float64)
             area = torch.zeros(2, m, ns, device=dev) if soft_labels else None
             for q in range(rays):
                 a = torch.zeros(m, len(yy), device=dev, dtype=torch.float64)
@@ -496,14 +508,14 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
                     x_, y_ = px + a * sh + sg * yy * ch, py + a * ch - sg * yy * sh
                     z = pz - ground.base(x_, y_).double()
                 lab = w.label(x_, y_)
-                z = z - ground.fine(x_, y_, lab)
                 d = 0.1                                           # along-track slope from a second line of ground points
                 x2, y2 = x_ + d * sh, y_ + d * ch
-                z2 = pz - ground.base(x2, y2).double() - ground.fine(x2, y2, w.label(x2, y2))
-                zu = -(z2 - z) / d
-                zy = torch.zeros_like(z)
-                zy[:, 1:-1] = -(z[:, 2:] - z[:, :-2]) / (2 * de)
-                zy[:, 0], zy[:, -1] = zy[:, 1], zy[:, -2]
+                z2 = pz - ground.base(x2, y2).double()
+                rise = -(z2 - z) / d                              # of the ground that placed the ray; zu: with the fine relief
+                z = z - ground.fine(x_, y_, lab)
+                zu = -(z2 - ground.fine(x2, y2, w.label(x2, y2)) - z) / d
+                zr, ar = -_along(z, de), _along(a, de)            # on the ray: ground slope outwards, and how far the ray runs ahead
+                zy = zr - zu * ar                                 # straight outwards
                 r = torch.sqrt(yy**2 + z**2 + a**2)
                 stretch = torch.sqrt(1 + zy**2 + zu**2)
                 cosi = ((z + yy * zy + a * zu) / r / stretch).clamp(0, 1)
@@ -512,7 +524,7 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
                 down_deg = torch.rad2deg(torch.atan2(z * ct + a * st, yy.expand_as(z)) - sg * ro)
                 if not wide:
                     pattern = torch.tensor(ins.beam.horizontal_power(float(u[q]) * math.sin(theta), lam), device=dev)
-                    width = 2 / rays * r * math.sin(theta)
+                    width = 2 / rays * ray_width(u[q], r * math.sin(theta), st, ct, a, z, r, rise, math.sin(theta))
                 else:
                     v = (torch.searchsorted(nodes_t, torch.log(r).contiguous()) - 1).clamp(0, len(nodes_t) - 2)
                     t = ((torch.log(r) - nodes_t[v]) / (nodes_t[v + 1] - nodes_t[v])).clamp(0, 1)
@@ -522,12 +534,12 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
                     else:                                         # transmitted and received with different poses
                         o = shift / 2 / span
                         pattern = _look_up(one, v, t, u[q] + o) * _look_up(one, v, t, u[q] - o)
-                    width = 2 / rays * span
-                loss = -40 * torch.log10(r.clamp(min=1.0)) - 2 * alpha * r + ins.beam.vertical_db(down_deg)
+                    width = 2 / rays * ray_width(u[q], span, st, ct, a, z, r, rise, math.tan(theta))
+                loss = -40 * torch.log10(r) - 2 * alpha * r + ins.beam.vertical_db(down_deg)
                 level = ground.mean_power(x_, y_, lab, numerics.sub, width, de, sh, ch, sg)
                 e = (level * cosi**scene.scattering.exponent * stretch * de * width * pattern
                      * 10 ** (loss / 10) * visible).float()
-                for cell, part in patch_shares(r / de, (yy - z * zy).abs() / r, visible | (z > 0) if soft_labels else visible):
+                for cell, part in patch_shares(r / de, (yy - z * zr + a * ar).abs() / r, visible | (z > 0) if soft_labels else visible):
                     ok = (cell < ne) & (part > 0)
                     e_all.scatter_add_(1, cell.clamp(max=ne - 1), e * part * ok)
                     out = cell // sub
@@ -542,14 +554,14 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
                         g = (stretch * width).float() * part * ok * (z > 0)
                         area[0].scatter_add_(1, out, g)
                         area[1].scatter_add_(1, out, g * (visible & (cosi > 0)))
-                if q == rays // 2:
-                    first[s, k] = torch.where(visible, r, torch.full_like(r, float("inf"))).min(1).values.cpu().numpy()
+                nearest = torch.minimum(nearest, torch.where(visible, r, torch.full_like(r, float("inf"))).min(1).values)
+            first[s, k] = nearest.cpu().numpy()
             tot = by_class.sum(0)
             lit = (seen > 0) & (tot > 0)
             cells = (torch.arange(ns, device=dev) + 0.5) * dr
-            water = cells[None] < torch.tensor(first[s, k], device=dev)[:, None]
+            water = ~lit & (cells[None] < nearest[:, None])      # before the first return
             best = torch.tensor(CLASSES, device=dev, dtype=torch.uint8)[by_class.argmax(0)]
-            label[s, k] = torch.where(lit & ~water, best, torch.full_like(best, UNKNOWN)).cpu().numpy()
+            label[s, k] = torch.where(lit, best, torch.full_like(best, UNKNOWN)).cpu().numpy()
             shadow[s, k] = (~lit & ~water).cpu().numpy()
             if soft_labels:
                 share[s, k] = torch.where(lit, by_class / tot.clamp(min=1e-45), torch.zeros_like(tot)).permute(1, 2, 0).cpu().numpy()
@@ -614,6 +626,14 @@ def _poses(move, track, s, sg, yy, edges, c, dev, ground, xyz):
     return *pose, [put(v) for v in place(mid)], put(moved(dist)), moved(db), turn
 
 
+def _along(v, de):
+    """Derivative along the last axis, steps of de."""
+    g = torch.empty_like(v)
+    g[..., 1:-1] = (v[..., 2:] - v[..., :-2]) / (2 * de)
+    g[..., 0], g[..., -1] = g[..., 1], g[..., -2]
+    return g
+
+
 def _reference_power(ins, scene, c, lam, r, cell_m, sand, u, ideal=False):
     """Echo power per range cell of a flat sand bottom seen at 45 degrees from range r, beam axis on the bottom.
     ideal: ground without angle dependence and water without absorption."""
@@ -638,8 +658,8 @@ def _noise_power(ins, scene, c, lam, cell_m, sand, u):
 def _receive(scene, ins, track, seed, power, parts, exp, c, dt, sub, alpha, lam, sides, sand=1.0, numerics=Numerics(),
              speckle=None, edges=None, normalize=True):
     n, ns = power.shape[0], power.shape[2] // sub
-    fs, rng = OVER * max(1, math.ceil(sub / OVER)) / dt, np.random.default_rng(seed)
-    ov = int(round(fs * dt))
+    ov, rng = signal_samples(sub), np.random.default_rng(seed)
+    fs = ov / dt
     delay, p = ins.waveform.response(fs)
     h = ins.waveform.receive_filter(fs)
     h = h / np.sqrt((abs(h) ** 2).sum())
@@ -651,8 +671,7 @@ def _receive(scene, ins, track, seed, power, parts, exp, c, dt, sub, alpha, lam,
     share = sub / ov
     sigma2 = _noise_power(ins, scene, c, lam, c * dt / 2 / ov, sand, numerics.u())
     r = (np.arange(ns) + 0.5) * c * dt / 2
-    tvg = {"none": 0 * r, "spreading": 40 * np.log10(np.maximum(r, 1.0)),
-           "full": 40 * np.log10(np.maximum(r, 1.0)) + 2 * alpha * r}[ins.receiver.tvg] + ins.receiver.gain_slope_db_m * r
+    tvg = {"none": 0 * r, "spreading": 40 * np.log10(r), "full": 40 * np.log10(r) + 2 * alpha * r}[ins.receiver.tvg] + ins.receiver.gain_slope_db_m * r
     amp = np.empty((n, len(sides), ns), np.float64)
     normal = lambda shape: (rng.standard_normal(shape) + 1j * rng.standard_normal(shape)) / 2**0.5
     gain = np.zeros((n, len(sides)))
@@ -688,7 +707,7 @@ def _receive(scene, ins, track, seed, power, parts, exp, c, dt, sub, alpha, lam,
     else:
         r0 = ins.receiver.snr_range_m
         scale = math.sqrt(_reference_power(ins, scene, c, lam, r0, c * dt / 2 / ov, 1.0, numerics.u(), ideal=True))
-        scale *= 1.0 if ins.receiver.tvg == "none" else max(r0, 1.0) ** 2
+        scale *= 1.0 if ins.receiver.tvg == "none" else r0**2
     amp = amp / scale
     mean = power.reshape(n, len(sides), ns, sub).sum(-1)
     meta = dict(instrument=ins.name, lever_m=tuple(ins.lever_m), assumptions=ins.assumptions, experimental=exp.used(), sound_speed=c,

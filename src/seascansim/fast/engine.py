@@ -116,9 +116,8 @@ class PrecomputedSession:
         self.cells_t = (torch.arange(self.ns, device=self.dev, dtype=torch.float64) + 0.5) * self.dr
         self.edges = np.r_[0.0, np.geomspace(4.0, max(self.rmax, 5.0), 25)]
 
-        OVER = ss_mod.physics.OVER
-        self.fs = OVER * max(1, math.ceil(self.sub / OVER)) / self.dt
-        self.ov = int(round(self.fs * self.dt))
+        self.ov = ss_mod.physics.signal_samples(self.sub)
+        self.fs = self.ov / self.dt
         delay, p_np = ins.waveform.response(self.fs)
         h_np = ins.waveform.receive_filter(self.fs)
         h_np = h_np / np.sqrt((np.abs(h_np) ** 2).sum())
@@ -143,8 +142,8 @@ class PrecomputedSession:
         self.r_np = (np.arange(self.ns) + 0.5) * self.c * self.dt / 2.0
         tvg_np = {
             "none": 0 * self.r_np,
-            "spreading": 40 * np.log10(np.maximum(self.r_np, 1.0)),
-            "full": 40 * np.log10(np.maximum(self.r_np, 1.0)) + 2 * self.alpha * self.r_np,
+            "spreading": 40 * np.log10(self.r_np),
+            "full": 40 * np.log10(self.r_np) + 2 * self.alpha * self.r_np,
         }[ins.receiver.tvg] + ins.receiver.gain_slope_db_m * self.r_np
         self.tvg_t = torch.tensor(tvg_np, device=self.dev, dtype=self.rdtype)
 
@@ -152,7 +151,7 @@ class PrecomputedSession:
         sc_abs = math.sqrt(
             ss_mod.physics._reference_power(ins, scene, self.c, self.lam, r0, self.c * self.dt / 2.0 / self.ov, 1.0, self.u_np, ideal=True)
         )
-        sc_abs *= 1.0 if ins.receiver.tvg == "none" else max(r0, 1.0) ** 2
+        sc_abs *= 1.0 if ins.receiver.tvg == "none" else r0**2
         self.fixed_scale = float(sc_abs)
 
         self._borders_reach = -1.0
@@ -413,6 +412,7 @@ def render_fast(
         prof["setup_s"] = time.perf_counter() - t0_all
 
     rays = num.rays
+    P_ = ss_mod.physics
     ground = session.ground
     carry_in_map = stream_state.get("carry") if stream_state is not None else None
     carry_out_map = {}
@@ -497,15 +497,15 @@ def render_fast(
                     y_ = py3 + a * ch3 - (sg * yy3) * sh3
                     z = pz3 - ground.height(x_, y_).double()
                 lab = ground.label(x_, y_)
-                z = z - ground.fine(x_, y_, lab).double()
                 d_step = 0.1
                 x2 = x_ + d_step * sh3
                 y2 = y_ + d_step * ch3
-                z2 = pz3 - ground.height(x2, y2).double() - ground.fine(x2, y2, ground.label(x2, y2)).double()
-                zu = -(z2 - z) / d_step
-                zy = torch.zeros_like(z)
-                zy[:, :, 1:-1] = -(z[:, :, 2:] - z[:, :, :-2]) / (2.0 * de)
-                zy[:, :, 0], zy[:, :, -1] = zy[:, :, 1], zy[:, :, -2]
+                z2 = pz3 - ground.height(x2, y2).double()
+                rise = -(z2 - z) / d_step
+                z = z - ground.fine(x_, y_, lab).double()
+                zu = -(z2 - ground.fine(x2, y2, ground.label(x2, y2)).double() - z) / d_step
+                zr, ar = -P_._along(z, de), P_._along(a, de)
+                zy = zr - zu * ar
                 r = torch.sqrt(yy3 * yy3 + z * z + a * a)
                 stretch = torch.sqrt(1.0 + zy * zy + zu * zu)
                 cosi = ((z + yy3 * zy + a * zu) / r / stretch).clamp(0.0, 1.0)
@@ -514,7 +514,7 @@ def render_fast(
                 down_deg = torch.rad2deg(torch.atan2(z * ct3 + a * st3, yy3.expand_as(z)) - sg * ro3)
                 if not wide:
                     pattern = session.pat_far_t[None, :, None]
-                    width = (2.0 / rays * session.sin_theta) * r
+                    width = 2.0 / rays * P_.ray_width(u3, r * session.sin_theta, st3, ct3, a, z, r, rise, session.sin_theta)
                 else:
                     log_r = torch.log(r).contiguous()
                     v_idx = (torch.searchsorted(nodes_t, log_r) - 1).clamp(0, len(nodes_t) - 2)
@@ -526,14 +526,13 @@ def render_fast(
                     else:
                         o_sh = shift[:, None, :] / (2.0 * span)
                         pattern = ss_mod.physics._look_up(one, v_idx, t_frac, u3 + o_sh) * ss_mod.physics._look_up(one, v_idx, t_frac, u3 - o_sh)
-                    width = (2.0 / rays) * span
-                loss = -40.0 * torch.log10(r.clamp(min=1.0)) - (2.0 * session.alpha) * r + ins.beam.vertical_db(down_deg)
+                    width = 2.0 / rays * P_.ray_width(u3, span, st3, ct3, a, z, r, rise, session.tan_theta)
+                loss = -40.0 * torch.log10(r) - (2.0 * session.alpha) * r + ins.beam.vertical_db(down_deg)
                 level = ground.mean_power(x_, y_, lab, num.sub, width, de, sh3, ch3, sg, vectorized=vectorize_sub)
                 e = (level * (cosi ** scene.scattering.exponent) * stretch * de * width * pattern * torch.pow(10.0, loss / 10.0) * visible).float()
-                q_mid = rays // 2
-                first_t = torch.where(visible[:, q_mid, :], r[:, q_mid, :], torch.full_like(r[:, q_mid, :], float("inf"))).min(dim=1).values
+                first_t = torch.where(visible, r, torch.full_like(r, float("inf"))).amin(dim=(1, 2))
                 e_flat = e.reshape(m, -1)
-                shares = ss_mod.physics.patch_shares((r / de).reshape(m, -1), ((yy3 - z * zy).abs() / r).reshape(m, -1),
+                shares = ss_mod.physics.patch_shares((r / de).reshape(m, -1), ((yy3 - z * zr + a * ar).abs() / r).reshape(m, -1),
                                                      (visible | (z > 0) if soft_labels else visible).reshape(m, -1))
                 if need_gt:
                     lab_flat, vis_flat = lab.reshape(m, -1), visible.reshape(m, -1)
@@ -561,7 +560,7 @@ def render_fast(
                             area[0].scatter_add_(1, out_cl, g_val)
                             area[1].scatter_add_(1, out_cl, g_val * vis_cosi)
             else:
-                first_t = None
+                first_t = torch.full((m,), float("inf"), device=dev, dtype=torch.float64)
                 for q in range(rays):
                     a = torch.zeros((m, ne), device=dev, dtype=torch.float64)
                     z = (pz - under).expand(m, ne)
@@ -573,14 +572,14 @@ def render_fast(
                         y_ = py + a * ch - (sg * yy) * sh
                         z = pz - ground.height(x_, y_).double()
                     lab = ground.label(x_, y_)
-                    z = z - ground.fine(x_, y_, lab).double()
                     d_step = 0.1
                     x2, y2 = x_ + d_step * sh, y_ + d_step * ch
-                    z2 = pz - ground.height(x2, y2).double() - ground.fine(x2, y2, ground.label(x2, y2)).double()
-                    zu = -(z2 - z) / d_step
-                    zy = torch.zeros_like(z)
-                    zy[:, 1:-1] = -(z[:, 2:] - z[:, :-2]) / (2.0 * de)
-                    zy[:, 0], zy[:, -1] = zy[:, 1], zy[:, -2]
+                    z2 = pz - ground.height(x2, y2).double()
+                    rise = -(z2 - z) / d_step
+                    z = z - ground.fine(x_, y_, lab).double()
+                    zu = -(z2 - ground.fine(x2, y2, ground.label(x2, y2)).double() - z) / d_step
+                    zr, ar = -P_._along(z, de), P_._along(a, de)
+                    zy = zr - zu * ar
                     r = torch.sqrt(yy * yy + z * z + a * a)
                     stretch = torch.sqrt(1.0 + zy * zy + zu * zu)
                     cosi = ((z + yy * zy + a * zu) / r / stretch).clamp(0.0, 1.0)
@@ -589,7 +588,7 @@ def render_fast(
                     down_deg = torch.rad2deg(torch.atan2(z * ct + a * st, yy.expand_as(z)) - sg * ro)
                     if not wide:
                         pattern = session.pat_far_t[q]
-                        width = (2.0 / rays * session.sin_theta) * r
+                        width = 2.0 / rays * P_.ray_width(session.u_t[q], r * session.sin_theta, st, ct, a, z, r, rise, session.sin_theta)
                     else:
                         log_r = torch.log(r).contiguous()
                         v_idx = (torch.searchsorted(nodes_t, log_r) - 1).clamp(0, len(nodes_t) - 2)
@@ -600,11 +599,11 @@ def render_fast(
                         else:
                             o_sh = shift / (2.0 * span)
                             pattern = ss_mod.physics._look_up(one, v_idx, t_frac, session.u_t[q] + o_sh) * ss_mod.physics._look_up(one, v_idx, t_frac, session.u_t[q] - o_sh)
-                        width = (2.0 / rays) * span
-                    loss = -40.0 * torch.log10(r.clamp(min=1.0)) - (2.0 * session.alpha) * r + ins.beam.vertical_db(down_deg)
+                        width = 2.0 / rays * P_.ray_width(session.u_t[q], span, st, ct, a, z, r, rise, session.tan_theta)
+                    loss = -40.0 * torch.log10(r) - (2.0 * session.alpha) * r + ins.beam.vertical_db(down_deg)
                     level = ground.mean_power(x_, y_, lab, num.sub, width, de, sh, ch, sg, vectorized=vectorize_sub)
                     e = (level * (cosi ** scene.scattering.exponent) * stretch * de * width * pattern * torch.pow(10.0, loss / 10.0) * visible).float()
-                    for cell, part in ss_mod.physics.patch_shares(r / de, (yy - z * zy).abs() / r, visible | (z > 0) if soft_labels else visible):
+                    for cell, part in ss_mod.physics.patch_shares(r / de, (yy - z * zr + a * ar).abs() / r, visible | (z > 0) if soft_labels else visible):
                         ok = (cell < ne) & (part > 0)
                         e_all.scatter_add_(1, cell.clamp(max=ne - 1), e * part * ok)
                         if need_gt:
@@ -622,8 +621,7 @@ def render_fast(
                                 g_val = (stretch * width).float() * part * ok_o * (z > 0)
                                 area[0].scatter_add_(1, out_cl, g_val)
                                 area[1].scatter_add_(1, out_cl, g_val * (visible & (cosi > 0)))
-                    if q == rays // 2:
-                        first_t = torch.where(visible, r, torch.full_like(r, float("inf"))).min(1).values
+                    first_t = torch.minimum(first_t, torch.where(visible, r, torch.full_like(r, float("inf"))).min(1).values)
 
             if fold:
                 before = torch.cat([carry, e_all[:-1]])
@@ -689,9 +687,9 @@ def render_fast(
             if need_gt:
                 tot = by_class.sum(0)
                 lit = (seen > 0) & (tot > 0)
-                water = session.cells_t[None] < first_t[:, None]
+                water = ~lit & (session.cells_t[None] < first_t[:, None])
                 best = session.classes_t[by_class.argmax(0)]
-                lbl_t = torch.where(lit & ~water, best, torch.full_like(best, ss_mod.UNKNOWN))
+                lbl_t = torch.where(lit, best, torch.full_like(best, ss_mod.UNKNOWN))
                 sh_t = ~lit & ~water
 
             if need_gpu_out:

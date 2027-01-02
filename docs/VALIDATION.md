@@ -9,13 +9,19 @@ They need no recordings and run with `pytest`.
 | `test_closed_form.py` | formulas for flat ground, slopes, shadow length, speckle statistics, absorption |
 | `test_element_reference.py` | an independent sum over the elements of a moving antenna |
 | `test_engine.py`, `test_near_field_and_motion.py`, `test_scale_and_soft_labels.py`, `test_noise_objects_rays.py` | hand calculations for single parts |
-| `test_fast.py` | the reference engine, setting by setting |
+| `test_fast.py` | the reference engine, setting by setting. Both share code, so an error in a shared part stays unseen |
 | `test_motion.py` | separate integrals for a turning antenna |
 | `test_xtf.py` | the library pyxtf |
+| `quick/test_quick_review.py` | a plain sum over small squares for a pitched sonar over sloping ground (within 0.02 dB), energy of every part of a range cell, pulse length |
 | `quick/` | a selection of the above in about a minute, and relations such as mirrored and turned scenes |
 
-The quick tests were also tried on broken copies of the code. Of 28 faults that were chosen by others after the tests had been frozen, they
-found 8. Passing them is a first check, not proof; run the full suite before a release.
+The tests were also tried on broken copies of the code, with 28 faults that were chosen by others after the tests had been frozen. The quick
+tests found 8 and the full suite 16 (without `test_fast.py` and `test_legacy_frozen.py`). `quick/test_quick_details.py` was written afterwards,
+knowing the faults; with it 26 are found, which is no longer a blind result. The other two did not change the output of the one scene we tried.
+Passing the tests is a check, not proof.
+
+A later outside review (January 2027) found errors that all tests had passed: among others a missing factor for a pitched sonar and a pulse
+that was too long. They are listed in the changelog, and `test_quick_review.py` covers them. Nobody has looked for the next ones yet.
 
 ## Comparison with recordings
 

@@ -102,7 +102,7 @@ if switched on, the late echo of the ping before (`range_ambiguity`) reach the i
 | Rock and sand relief finer than the map | published roughness spectra; amplitudes partly fitted to one survey |
 | Sonar settings | data sheets where known; everything else has to be named |
 
-Details and the list of assumptions: [docs/ENGINE.md](docs/ENGINE.md), [docs/DEVICES.md](docs/DEVICES.md).
+Details and the list of assumptions: [docs/ENGINE.md](docs/ENGINE.md), names and units: [docs/API.md](docs/API.md), [docs/DEVICES.md](docs/DEVICES.md).
 
 ## Processor and graphics card
 
@@ -112,7 +112,8 @@ image = sonar.simulate(scene, track, device="cuda")          # or device="cpu"
 ```
 
 `engine="reference"` (the default) is the plain implementation; `engine="fast"` works in batches and is meant for graphics cards. Echo,
-labels and shadows of the two agree to rounding. The speckle pattern of a given seed differs between them.
+labels and shadows of the two agree closely: the tests allow 1e-5 of the echo and one label in a thousand. They share parts of their code,
+so this is no independent check of the equations. The speckle pattern of a given seed differs between them.
 
 ## Synthetic training data
 
@@ -144,10 +145,11 @@ What the tests in this repository show, and you can repeat with `pytest`:
 | Check | Result |
 |---|---|
 | Mean echo of flat ground against the closed form, 14–75 m | within 0.001 dB (`examples/flat_seabed.py`) |
-| End of the shadow of a 2 m wall at 25 m range | 31.7 m; geometry gives 31.9 m (`examples/acoustic_shadows.py`, 0.25 m cells) |
+| End of the shadow of a 2 m wall at 25 m range | 31.6 m; geometry gives 31.9 m (`examples/acoustic_shadows.py`, 0.25 m cells) |
 | Speckle of one look | exponential power, correlation as the pulse demands |
 | Mirrored, turned, shifted and doubled scenes | the echo changes as it must, in both engines |
-| Reference engine against fast engine | echo, labels and shadows equal to rounding |
+| Reference engine against fast engine | echo within 1e-5, at least 99.9 % of labels and shadows equal |
+| Sloping plane with the sonar pitched up to 45° against a plain sum over small squares | within 0.02 dB |
 
 These tests show that the equations are computed correctly. They do not show that the equations describe your sonar. `presets.calibrated`
 was fitted to recordings of one towed 445 kHz sonar, and compared only with areas used in its development. **No independent test
@@ -176,11 +178,20 @@ None of these rows says which images are closest to a real sonar: we have not co
 - Without an echo from the water, far shadows are too dark in turbid or shallow water.
 - Class levels are assumptions. On a real seabed rock can be darker than sand.
 - Rock is smoother than real rock below about 1 m.
-- Your depth map is used as it is, and random relief is added only where it is finer than the map cells. So a map that is smoother than
+- Your depth map is used as it is, and random relief fills in what the map cells cannot show. This sets in gradually: with 1 m cells, a 4 m
+  wave gets 59 % of its random height on top of the map, a 10 m wave 25 %. So a map that is smoother than
   the real ground, for example an interpolated one, gives rock that is too smooth. `Seabed(map_detail="replace")` is for such maps: it
   smooths the map by 2.5 m and puts random relief in its place. That changes rock and mixed ground, and with a
   sediment slope above zero (the default is 5 degrees) everything else too, and lowers
   narrow objects: mark boulders, walls and wrecks with `world.with_objects(mask)`. The engine warns when objects are lowered.
+- By default the beam has its far-field shape at every range. Nearer than about L²/λ (L: length of the antenna) a real unfocused beam is
+  wider and weaker. Our own integral for a uniform antenna of 0.81 m at 445 kHz (0.21°, L²/λ = 197 m): the mean echo is too strong by 7.3 dB
+  at 25 m, 4.5 dB at 50 m and 2.5 dB at 75 m, and the strip that holds 80 % of the echo at 25 m is 0.07 m wide instead of 0.47 m. For a 1°
+  beam the error is below 0.3 dB from 12 m on. `Experimental(near_field_beam=True)` computes the near field.
+- An output sample is the signal at one moment, not a mean over its range cell. With a short pulse and few samples (50 µs at 1024 samples
+  over 100 m: the pulse covers 38 % of a cell) a small bright object can fall between two samples. Real recorders may average; we do not know.
+- The receive filter has the ideal shape of the pulse, and its noise is set by `snr_db`. So noise does not follow from bandwidth, and a longer
+  pulse does not gain by itself. With `antenna_m` or `taper` the noise stays that of the plain beam.
 - The moving near-field beam is experimental and needs many rays; the engine warns when there are too few.
 - `mode="legacy_v4"` repeats an older engine. Its rock brightness varies at random from cell to cell; do not train networks on it.
 

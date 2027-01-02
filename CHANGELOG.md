@@ -8,8 +8,18 @@ Changed:
 - With "replace", ground without random relief is no longer smoothed, and the smoothing fades in over 5 m.
 - `write_xtf` stores the position of the sonar, not of the vehicle, when the instrument has a lever arm.
 - `Recording` takes 2 to 32 whole bits.
+- `first_return` is the nearest ground in the whole main lobe, no longer only on the middle ray, and a sample with echo always has a label.
+- Spreading follows r^-4 below 1 m too.
+- Water outside -2 to 30 degrees or salinity 30 to 40 gives a warning.
+- The signal grid changed, so a seed gives another speckle pattern for some combinations of pulse and sample interval.
 
 Fixed:
+- Echo of a pitched sonar was too weak (0.3 dB at 20 degrees, 1.2 dB at 40), and on ground sloping both ways up to 0.9 dB off.
+- Energy was handed unevenly to the signal samples when a range cell was split into three, five, six or seven parts (up to 1.8 dB for
+  a single part; even ground was not affected).
+- Pulses were rounded to whole signal samples: 50 us became 65 us at 1024 samples over 100 m.
+- Map files with unknown class codes were accepted (258 became 2), and `from_profile` replaced 0, empty or broken settings by defaults.
+- `from_profile` ignored `max_range_m` for recorders with a fixed sample interval; it now refuses it.
 - Settings that are not numbers, not finite or out of range are refused with a clear message, also pitch beyond 80 degrees.
 - With `soft_labels=True`, cells in partial shadow were missing from the class shares.
 - The outermost entry of the horizontal beam table was left out.

@@ -14,6 +14,12 @@ from .water import Water
 CHUNK, MARGIN = 512, 8  # pings rendered together; extra pings on each side so that chunks join smoothly
 
 
+def check_classes(classes):
+    odd = set(np.unique(classes).tolist()) - {SEDIMENT, MIXED, ROCK, MUD, UNKNOWN}
+    if odd:
+        raise ValueError(f"unknown class codes: {sorted(odd)[:10]}")
+
+
 @dataclass
 class World:
     """North-up rasters. depth: seabed elevation in m, positive upwards; classes: see config; (x0, y1): top-left corner.
@@ -43,9 +49,7 @@ class World:
             raise ValueError("world must be at least 2 x 2 cells")
         if not np.isfinite(self.depth).all():
             raise ValueError("depth contains NaN or infinite cells; fill gaps before simulating")
-        odd = set(np.unique(self.classes).tolist()) - {SEDIMENT, MIXED, ROCK, MUD, UNKNOWN}
-        if odd:
-            raise ValueError(f"unknown class codes: {sorted(odd)}")
+        check_classes(self.classes)
 
     def with_objects(self, mask):
         """Split the map: the ground under mask is filled in from its surroundings, the rest of the height goes to objects.

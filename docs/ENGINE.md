@@ -16,11 +16,12 @@ For every ping, side and one of `Numerics.rays` directions (15 by default) acros
 `level(class) * cos(incidence)^n * area * beam^2 * r^-4 * absorption` into its slant-range cell. The sum is the variance of a complex
 Gaussian signal; it passes through the pulse response, envelope detection, optional averaging, time-varying gain and number format.
 Shadow map, labels and ground positions come from the same sum as the mean echo, before pulse, noise and range ambiguity.
-A patch that crosses a border returns the mean power of both classes, but is counted for the class at its centre.
+A patch that crosses a border returns the mean power of both classes, but is counted for the class at its centre: `class_share` is an estimate at class borders. `first_return` is the nearest ground in the main lobe.
+It is geometry, not a detection in the echo. With `range_ambiguity`, `expected_power` holds the late echo too, labels and positions do not.
 
 | Part | Basis | Status |
 |---|---|---|
-| Ray geometry, shadow, first return, attitude, lever arm | geometry | tested against hand calculations |
+| Ray geometry, shadow, first return, attitude, lever arm | geometry | tested against hand calculations; pitch and slope against a plain sum, 0.02 dB |
 | Spreading, area, beam integral | integral of the flat bottom | tested, 0.01 dB |
 | Absorption, sound speed | Francois and Garrison 1982; Mackenzie 1981 | tested in `test_physics.py` |
 | Tone burst, chirp, matched filter | signal theory | tested: width, delay, sample correlation |
@@ -61,5 +62,5 @@ Unknown values are refused with `MissingValue`. A profile may offer an assumed v
   between pings too strong or give it the wrong sign. The engine warns.
 - **`Experimental(rock_fine=RockFine(...))`.** Own strength for rock relief shorter than about 3 m. Fitted, off by default.
 - **`Simulator(engine="fast")`.** Batched engine for a graphics card, tested setting by setting against the reference engine. Two runs with
-  one seed agree to about 1e-5 on a graphics card.
+  one seed are equal on a processor; on a graphics card the tests allow 1e-3.
 - **`presets.calibrated`, `randomized.draw`.** See the table in the README.
