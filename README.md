@@ -204,7 +204,10 @@ None of these rows says which images are closest to a real sonar: we have not co
 - The beam is computed at the centre frequency. A tone burst that starts and stops in no time has a very wide spectrum and returns more:
   for 50 µs and a 0.81 m antenna 1.0 dB at 15 m, 0.3 dB at 70 m. With a rise time of 2 µs less than 0.1 dB is left.
 - The moving near-field beam is experimental and needs many rays; the engine warns when there are too few.
-- `mode="legacy_v4"` repeats an older engine. Its rock brightness varies at random from cell to cell; do not train networks on it.
+- Random relief is joined every 150 m. Heights fit, but the slope changes by a small step there: typically 0.1° on sediment, where the relief
+  itself has 5°, and 1° on rock of average strength, where it has 19°.
+- `mode="legacy_v4"` repeats an older engine, with its errors: `Motion` accepts an attitude record that ends before the last echo, and
+  `correlated_speckle` needs a number of samples that fits its grid of 128 steps. Its rock brightness varies at random from cell to cell; do not train networks on it.
 
 ## Tests
 

@@ -18,6 +18,7 @@ from .rng import (
     COMP_NOISE,
     COMP_SPECKLE,
     draw_complex_gaussian_pings,
+    draw_on_device,
     draw_ping_gain_db,
 )
 from .speckle import AcceleratedOverlapSpeckle
@@ -97,15 +98,17 @@ class PrecomputedSession:
 
         # Shared immutable terrain cache
         self.ground = shared_ground if shared_ground is not None else PersistentTerrain(scene, self.terrain_seed, self.dev, self.f / 1e3, ss_mod, self.experimental.rock_fine)
-        if self.ground.rock_fine != self.experimental.rock_fine:
-            raise ValueError("shared_ground was built with another rock_fine setting")
+        made = (scene.seabed, scene.scattering, self.f, self.terrain_seed, self.experimental.rock_fine)
+        if shared_ground is None:
+            self.ground.made_for = made
+        elif self.ground.made_for != made:
+            raise ValueError("shared_ground was built for another seabed, scattering, frequency, terrain_seed or rock_fine")
         self._owns_ground = (shared_ground is None)
 
         self.length = self.experimental.antenna_m or ins.beam.aperture(self.lam)
         broad = {"uniform": 1.0, "taylor": 1.45, "hann": 2.0, "gauss": 2.0}[self.experimental.taper]
         self.theta = math.asin(min(1.0, broad * self.lam / self.length))
         self.sin_theta = math.sin(self.theta)
-        self.tan_theta = math.tan(self.theta)
         self.near = self.experimental.near_field_beam or ins.beam.has_near_field(self.lam)
         self.margin = 0.75 * self.length if self.near else 0.0
         if (self.near or self.experimental.in_ping is not None) and self.theta > 1.3:
@@ -119,7 +122,7 @@ class PrecomputedSession:
         self.cells_t = (torch.arange(self.ns, device=self.dev, dtype=torch.float64) + 0.5) * self.dr
         self.edges = np.r_[0.0, np.geomspace(4.0, max(self.rmax, 5.0), 25)]
 
-        self.ov = ss_mod.physics.signal_samples(self.sub)
+        self.ov = ss_mod.physics.signal_samples(self.sub, ins.waveform)
         self.fs = self.ov / self.dt
         delay, p_np = ins.waveform.response(self.fs)
         h_np = ins.waveform.receive_filter(self.fs)
@@ -128,12 +131,12 @@ class PrecomputedSession:
         self.m_fft = 1 << int(math.ceil(math.log2(self.ns * self.ov + 2 * self.pad)))
         self.cdtype = torch.complex64 if fft_precision == "complex64" else torch.complex128
         self.rdtype = torch.float32 if fft_precision == "complex64" else torch.float64
-        self.spec_t = torch.fft.fft(torch.tensor(p_np, device=self.dev, dtype=self.cdtype), n=self.m_fft)
+        self.first_idx, spec = ss_mod.physics.output_grid(self.ov, ins.waveform, np.fft.fft(p_np, self.m_fft))
+        self.spec_t = torch.tensor(spec, device=self.dev, dtype=self.cdtype)
         self.noise_spec_t = torch.fft.fft(torch.tensor(h_np, device=self.dev, dtype=self.cdtype), n=self.m_fft)
         self.lead = int(round(-delay[0] * self.fs))
         self.fine_t = torch.tensor(np.arange(self.ns * self.ov) * self.sub // self.ov, device=self.dev, dtype=torch.long)
         self.share_f = float(self.sub) / float(self.ov)
-        self.first_idx = int(self.ov / 2)
         self.speckle_bins = np.minimum(
             np.searchsorted(self.edges, (np.arange(self.ns * self.ov) + 0.5) * self.c * self.dt / 2.0 / self.ov, side="right") - 1,
             len(self.edges) - 2,
@@ -171,8 +174,7 @@ class PrecomputedSession:
 
     def ensure_borders(self, far: float):
         if self.numerics.sub > 1:
-            wide = self.near or self.experimental.in_ping is not None
-            reach = self.de + 2.0 / self.numerics.rays * (far * (self.tan_theta if wide else self.sin_theta) + self.margin)
+            reach = self.de + 2.0 / self.numerics.rays * (far * (self.sin_theta) + self.margin)
             if reach > self._borders_reach:
                 self.ground.mark_borders(reach)
                 self._borders_reach = reach
@@ -184,7 +186,7 @@ class PrecomputedSession:
         if self._table_far >= far and (self.table is not None or self.one is not None):
             return
         nodes = np.geomspace(0.3, 2.0 * far, 400)
-        half = nodes * self.tan_theta + self.margin
+        half = nodes * self.sin_theta + self.margin
         if exp.in_ping is None:
             self.table = self.ss.physics._two_way_table(self.lam, nodes, half, self.u_np, self.length, exp.taper, self.dev)
             self.one = None
@@ -267,6 +269,8 @@ def render_fast(
     ns, sub, de, rmax = session.ns, session.sub, session.de, session.rmax
     fold = exp.range_ambiguity
 
+    if fold and stream_state is not None and fixed_far_m is None:
+        raise ValueError("a line in parts with range_ambiguity needs fixed_far_m: record length plus the longest ping interval, as range")
     prev_t = stream_state.get("prev_t") if stream_state is not None else None
     if prev_t is not None:
         dt0 = float(track.t[0] - prev_t)
@@ -295,7 +299,7 @@ def render_fast(
 
     if session.near and exp.in_ping is not None:
         P, g_ = ss_mod.physics, session.ground
-        flat = lambda q: torch.tensor(q, device=dev, dtype=torch.float32)[:, None]
+        flat = lambda q: torch.tensor(q, device=dev, dtype=torch.float64)[:, None]
         lowest = max(float((torch.tensor(track.z, device=dev) - g_.reference.base(flat(track.x), flat(track.y))[:, 0]).min()), 0.3)
         wide_by = {"uniform": 1.0, "taylor": 1.45, "hann": 2.0, "gauss": 2.0}[exp.taper]
         if num.rays < 21 or P.rays_reach_from(num.rays, session.length, session.lam, wide_by) > lowest:
@@ -352,6 +356,15 @@ def render_fast(
     else:
         along = np.r_[0.0, np.cumsum(np.hypot(np.diff(track.x), np.diff(track.y)))]
 
+    centres = None
+    if exp.overlap_speckle:
+        if pose_track is track:
+            centres = ss_mod.physics.phase_centres(track, move, edges, session.c, along[0])
+        else:                                                     # a part of a line: its neighbours give the speed at both ends
+            centres = ss_mod.physics.phase_centres(pose_track, move, edges, session.c)[pose_offset : pose_offset + n]
+            centres = centres + along[0] - np.hypot(*(np.diff(getattr(pose_track, q)[: pose_offset + 1]).sum() for q in "xy"))
+        head = np.unwrap(np.radians(track.heading))
+
     n_sides = len(sides)
     need_gt = output_mode in ("full", "ml", "gpu_tensor")
     need_xy = output_mode in ("full", "ml")
@@ -398,10 +411,12 @@ def render_fast(
         if stream_state is not None and stream_state.get("overlap_objs") is not None:
             overlap_objs = stream_state["overlap_objs"]
         else:
+            step_m = ss_mod.aperture.Speckle.step_for(
+                session.length, session.lam, ss_mod.physics.turn_range(track, move, edges, session.c, session.length))
             overlap_objs = [
                 [
                     AcceleratedOverlapSpeckle(
-                        ss_mod, edges, session.lam, session.length, exp.taper, [seed, 7, k, a], device=device
+                        ss_mod, edges, session.lam, session.length, exp.taper, [seed, 7, k, a], device=device, step=step_m
                     )
                     for a in range(ins.receiver.looks)
                 ]
@@ -462,6 +477,9 @@ def render_fast(
                 h, th, ro, xyz, shift, shift_b_chunk, turn_b_chunk = ss_mod.physics._poses(
                     move, pose_track, s_pose, sg, yy, edges, session.c, dev, gproxy, xyz, ls
                 )
+            elif exp.overlap_speckle:
+                high = (xyz[2] - ground.height(xyz[0], xyz[1]).double()).cpu().numpy()
+                turn_b_chunk = P_._turn(sg, head[s][:, None], np.radians(track.pitch[s])[:, None], high, P_._bin_range(edges))
             sh, ch = torch.sin(h), torch.cos(h)
             st, ct = torch.sin(th), torch.cos(th)
             sr, cr = torch.sin(ro), torch.cos(ro)
@@ -481,7 +499,7 @@ def render_fast(
             px0, py0 = px[:, :1], py[:, :1]
 
             e_all = torch.zeros((m, ne), device=dev, dtype=torch.float32)
-            by_class = torch.zeros((len(session.CLASSES), m, ns), device=dev, dtype=torch.float32) if need_gt else None
+            by_class = torch.zeros((len(session.CLASSES), m, ns), device=dev, dtype=torch.float64) if need_gt else None
             sx = torch.zeros((m, ns), device=dev, dtype=torch.float64) if need_xy else None
             sy = torch.zeros((m, ns), device=dev, dtype=torch.float64) if need_xy else None
             seen = torch.zeros((m, ns), device=dev, dtype=torch.float32) if need_gt else None
@@ -495,7 +513,7 @@ def render_fast(
                 ro3 = ro[:, None, :]
                 px3, py3, pz3 = px[:, None, :], py[:, None, :], pz[:, None, :]
                 a, z, x_, y_, left = P_.on_ground(ground.height, (pz - under)[:, None, :].expand(m, rays, ne), px3, py3, pz3, yy3, sg, sh3, ch3,
-                                                  st3, ct3, u3, session.tan_theta if wide else session.sin_theta, session.margin)
+                                                  st3, ct3, u3, session.sin_theta, session.margin)
                 lost += left.sum()
                 lab = ground.label(x_, y_)
                 d_step = 0.1
@@ -520,17 +538,17 @@ def render_fast(
                     log_r = torch.log(r).contiguous()
                     v_idx = (torch.searchsorted(nodes_t, log_r) - 1).clamp(0, len(nodes_t) - 2)
                     t_frac = ((log_r - nodes_t[v_idx]) / (nodes_t[v_idx + 1] - nodes_t[v_idx])).clamp(0.0, 1.0)
-                    span = r * session.tan_theta + session.margin
+                    span = r * session.sin_theta + session.margin
                     if one is None:
                         q_idx = torch.arange(rays, device=dev)[None, :, None]
                         pattern = table[v_idx, q_idx] * (1.0 - t_frac) + table[v_idx + 1, q_idx] * t_frac
                     else:
                         o_sh = shift[:, None, :] / (2.0 * span)
                         pattern = ss_mod.physics._look_up(one, v_idx, t_frac, u3 + o_sh) * ss_mod.physics._look_up(one, v_idx, t_frac, u3 - o_sh)
-                    width = 2.0 / rays * P_.ray_width(u3, span, st3, ct3, a, z, r, rise, session.tan_theta)
+                    width = 2.0 / rays * P_.ray_width(u3, span, st3, ct3, a, z, r, rise, session.sin_theta)
                 loss = -40.0 * torch.log10(r) - (2.0 * session.alpha) * r + ins.beam.vertical_db(down_deg)
                 level = ground.mean_power(x_, y_, lab, num.sub, width, de, sh3, ch3, sg, vectorized=vectorize_sub)
-                e = (level * (cosi ** scene.scattering.exponent) * stretch * de * width * pattern * torch.pow(10.0, loss / 10.0) * visible).float()
+                e = (level * (cosi ** scene.scattering.exponent) * stretch * de * width * pattern * torch.pow(10.0, loss / 10.0) * visible)
                 first_t = torch.where(visible, r, torch.full_like(r, float("inf"))).amin(dim=(1, 2))
                 e_flat = e.reshape(m, -1)
                 shares = ss_mod.physics.patch_shares((r / de).reshape(m, -1), ((yy3 - z * zr + a * ar).abs() / r).reshape(m, -1),
@@ -544,7 +562,7 @@ def render_fast(
                     vis_cosi = vis_flat & (cosi.reshape(m, -1) > 0)
                 for cell, part in shares:
                     ok = (cell < ne) & (part > 0)
-                    e_all.scatter_add_(1, cell.clamp(max=ne - 1), e_flat * part * ok)
+                    e_all.scatter_add_(1, cell.clamp(max=ne - 1), (e_flat * part * ok).float())
                     if need_gt:
                         out_c = cell // sub
                         ok_o = ok & (out_c < ns)
@@ -553,8 +571,8 @@ def render_fast(
                         for ci, cv in enumerate(session.CLASSES):
                             by_class[ci].scatter_add_(1, out_cl, ep * (lab_flat == cv))
                         if need_xy:
-                            sx.scatter_add_(1, out_cl, ep.double() * dx_flat)
-                            sy.scatter_add_(1, out_cl, ep.double() * dy_flat)
+                            sx.scatter_add_(1, out_cl, ep * dx_flat)
+                            sy.scatter_add_(1, out_cl, ep * dy_flat)
                         seen.scatter_add_(1, out_cl, (vis_flat & ok_o).float())
                         if soft_labels:
                             g_val = g_base * part * ok_o
@@ -564,7 +582,7 @@ def render_fast(
                 first_t = torch.full((m,), float("inf"), device=dev, dtype=torch.float64)
                 for q in range(rays):
                     a, z, x_, y_, left = P_.on_ground(ground.height, (pz - under).expand(m, ne), px, py, pz, yy, sg, sh, ch, st, ct,
-                                                      session.u_t[q], session.tan_theta if wide else session.sin_theta, session.margin)
+                                                      session.u_t[q], session.sin_theta, session.margin)
                     lost += left.sum()
                     lab = ground.label(x_, y_)
                     d_step = 0.1
@@ -588,19 +606,19 @@ def render_fast(
                         log_r = torch.log(r).contiguous()
                         v_idx = (torch.searchsorted(nodes_t, log_r) - 1).clamp(0, len(nodes_t) - 2)
                         t_frac = ((log_r - nodes_t[v_idx]) / (nodes_t[v_idx + 1] - nodes_t[v_idx])).clamp(0.0, 1.0)
-                        span = r * session.tan_theta + session.margin
+                        span = r * session.sin_theta + session.margin
                         if one is None:
                             pattern = table[v_idx, q] * (1.0 - t_frac) + table[v_idx + 1, q] * t_frac
                         else:
                             o_sh = shift / (2.0 * span)
                             pattern = ss_mod.physics._look_up(one, v_idx, t_frac, session.u_t[q] + o_sh) * ss_mod.physics._look_up(one, v_idx, t_frac, session.u_t[q] - o_sh)
-                        width = 2.0 / rays * P_.ray_width(session.u_t[q], span, st, ct, a, z, r, rise, session.tan_theta)
+                        width = 2.0 / rays * P_.ray_width(session.u_t[q], span, st, ct, a, z, r, rise, session.sin_theta)
                     loss = -40.0 * torch.log10(r) - (2.0 * session.alpha) * r + ins.beam.vertical_db(down_deg)
                     level = ground.mean_power(x_, y_, lab, num.sub, width, de, sh, ch, sg, vectorized=vectorize_sub)
-                    e = (level * (cosi ** scene.scattering.exponent) * stretch * de * width * pattern * torch.pow(10.0, loss / 10.0) * visible).float()
+                    e = (level * (cosi ** scene.scattering.exponent) * stretch * de * width * pattern * torch.pow(10.0, loss / 10.0) * visible)
                     for cell, part in ss_mod.physics.patch_shares(r / de, (yy - z * zr + a * ar).abs() / r, visible | (z > 0) if soft_labels else visible):
                         ok = (cell < ne) & (part > 0)
-                        e_all.scatter_add_(1, cell.clamp(max=ne - 1), e * part * ok)
+                        e_all.scatter_add_(1, cell.clamp(max=ne - 1), (e * part * ok).float())
                         if need_gt:
                             out_c = cell // sub
                             ok_o = ok & (out_c < ns)
@@ -609,8 +627,8 @@ def render_fast(
                             for ci, cv in enumerate(session.CLASSES):
                                 by_class[ci].scatter_add_(1, out_cl, ep * (lab == cv))
                             if need_xy:
-                                sx.scatter_add_(1, out_cl, ep.double() * (x_ - px0))
-                                sy.scatter_add_(1, out_cl, ep.double() * (y_ - py0))
+                                sx.scatter_add_(1, out_cl, ep * (x_ - px0))
+                                sy.scatter_add_(1, out_cl, ep * (y_ - py0))
                             seen.scatter_add_(1, out_cl, (visible & ok_o).float())
                             if soft_labels:
                                 g_val = (stretch * width).float() * part * ok_o * (z > 0)
@@ -646,12 +664,9 @@ def render_fast(
                 if external_grain is not None:
                     grain = torch.tensor(external_grain[s, k, look], device=dev, dtype=session.cdtype)
                 elif overlap_objs is not None:
-                    grain = overlap_objs[k][look].step(along[s], shift_b_chunk, turn_b_chunk, session.speckle_bins).to(session.cdtype)
+                    grain = overlap_objs[k][look].step(centres[s], shift_b_chunk, turn_b_chunk, session.speckle_bins).to(session.cdtype)
                 elif gpu_native_rng and is_cuda:
-                    gen = torch.Generator(device=dev)
-                    gen.manual_seed(int((seed * 1_000_003 + k * 97 + look * 31 + int(abs_pidx[0]) * 7919) & 0x7FFFFFFF))
-                    gr = torch.randn((m, ns * session.ov, 2), generator=gen, device=dev, dtype=session.rdtype) * (2.0 ** -0.5)
-                    grain = torch.complex(gr[..., 0], gr[..., 1])
+                    grain = draw_on_device(seed, abs_pidx, k, look, ns * session.ov, COMP_SPECKLE, dev, session.rdtype)
                 else:
                     g_np = draw_complex_gaussian_pings(seed, abs_pidx, k, look, ns * session.ov, COMP_SPECKLE, dtype=np_cdt)
                     grain = torch.from_numpy(g_np).to(dev)
@@ -661,10 +676,7 @@ def render_fast(
                     if external_noise is not None:
                         qn = torch.tensor(external_noise[s, k, look], device=dev, dtype=session.cdtype)
                     elif gpu_native_rng and is_cuda:
-                        gen_n = torch.Generator(device=dev)
-                        gen_n.manual_seed(int((seed * 1_000_033 + k * 131 + look * 53 + int(abs_pidx[0]) * 7907) & 0x7FFFFFFF))
-                        nr = torch.randn((m, ns * session.ov + session.pad, 2), generator=gen_n, device=dev, dtype=session.rdtype) * (2.0 ** -0.5)
-                        qn = torch.complex(nr[..., 0], nr[..., 1])
+                        qn = draw_on_device(seed, abs_pidx, k, look, ns * session.ov + session.pad, COMP_NOISE, dev, session.rdtype)
                     else:
                         n_np = draw_complex_gaussian_pings(seed, abs_pidx, k, look, ns * session.ov + session.pad, COMP_NOISE, dtype=np_cdt)
                         qn = torch.from_numpy(n_np).to(dev)
@@ -706,7 +718,7 @@ def render_fast(
                     label_out[s, k] = lbl_t.cpu().numpy()
                     shadow_out[s, k] = sh_t.cpu().numpy()
                     if soft_labels:
-                        share_out[s, k] = torch.where(lit, by_class / tot.clamp(min=1e-45), torch.zeros_like(tot)).permute(1, 2, 0).cpu().numpy()
+                        share_out[s, k] = torch.where(lit, by_class / tot.clamp(min=1e-300), torch.zeros_like(tot)).permute(1, 2, 0).cpu().numpy()
                         sight_out[s, k] = torch.where(area[0] > 0, area[1] / area[0], torch.full_like(tot, float("nan"))).cpu().numpy()
                 if need_xy:
                     nan_t = torch.full_like(sx, float("nan"))
@@ -738,7 +750,7 @@ def render_fast(
         instrument=ins.name, lever_m=tuple(ins.lever_m), assumptions=ins.assumptions, experimental=exp.used(),
         sound_speed=session.c, sample_m=session.dr, frequency_khz=session.f / 1e3,
         seed=seed, normalized=bool(normalize), scale=float(scale),
-        noise_power=session.sigma2, tvg_db=session.tvg_t.cpu().numpy(), clean_power=None,     # noise-free power: reference engine only
+        noise_power=session.sigma2, signal_samples=session.ov, tvg_db=session.tvg_t.cpu().numpy(), clean_power=None,     # noise-free power: reference engine only
         numerics=(num.rays, num.sub), backend=f"fast_{dev.type}",
         fft_precision=fft_precision, chunk_pings=chunk, output_mode=output_mode,
     )

@@ -20,7 +20,7 @@ use = r > 1.15 * H
 mean = image.expected_power.mean((0, 1))[use]
 r = r[use]
 down = np.degrees(np.arcsin(H / r))
-beam_db = np.maximum(-12 * ((down - 25.0) / 60.0) ** 2, -40) * 2
+beam_db = np.maximum(-24 * ((down - 25.0) / 60.0) ** 2, -40)
 loss = scene.water.absorption(400.0)
 # Lambert (H/r)^2, area of a range cell on the ground r/sqrt(r^2 - H^2), footprint width ~ r, spreading r^-4
 theory = (H / r) ** 2 * r / np.sqrt(r**2 - H**2) * r * r**-4.0 * 10 ** ((beam_db - 2 * loss * r) / 10)

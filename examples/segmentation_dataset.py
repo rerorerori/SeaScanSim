@@ -2,7 +2,7 @@
 
 Every survey is one randomly drawn sonar, every line has its own seabed, water, vehicle motion and class levels, see
 seascansim/randomized.py. Split into training and validation by survey, never by tile of one line.
-Each .npz holds one line: image (range-normalised dB), label, shadow, ground coordinates, and the drawn values as JSON.
+Each .npz holds one line: image (dB, the rms of the line is 0), label, shadow, ground coordinates, and the drawn values as JSON.
 Rock is easier to recognise here than in recordings, and no benefit for a network has been shown. Test on real labels.
 
 On a computer with a graphics card supported by PyTorch the fast engine is used. On a processor a line of 256 pings

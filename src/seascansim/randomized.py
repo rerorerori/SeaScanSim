@@ -73,7 +73,8 @@ def draw(survey: int, line: int, duration_s: float, max_range_m=100.0, frequency
     v["gain_opposite_db"] = 0.0 if v["motion"] else float(b.uniform(0.0, 1.2))
     yaw = None
     if v["motion"]:
-        q = random_yaw(duration_s + 2.0, v["yaw_rms_deg"], corner_hz=float(b.uniform(0.3, 3.0)), seed=int(b.integers(2**31)))
+        v["yaw_corner_hz"], v["yaw_seed"] = float(b.uniform(0.3, 3.0)), int(b.integers(2**31))
+        q = random_yaw(duration_s + 2.0, v["yaw_rms_deg"], corner_hz=v["yaw_corner_hz"], seed=v["yaw_seed"])
         yaw = InPing(True, True, True, q.time_s - 0.5, q.yaw_deg)
     water = Water(temperature_c=v["temperature_c"], depth_m=v["depth_m"])
     lam = water.wavelength(frequency_khz)

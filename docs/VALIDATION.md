@@ -22,7 +22,11 @@ knowing the faults; with it 26 are found, which is no longer a blind result. The
 Passing the tests is a check, not proof.
 
 A later outside review (January 2027) found errors that all tests had passed: among others a missing factor for a pitched sonar and a pulse
-that was too long. They are listed in the changelog, and `test_quick_review.py` covers them. Nobody has looked for the next ones yet.
+that was too long. They are listed in the changelog, and `test_quick_review.py` covers them. Two more readings of the
+code followed in the same month. They found further errors that the tests had passed, most of them in options that are off by default
+(`test_quick_audit.py`, `test_quick_reader.py`). The last
+reader also named eight faults that the tests would miss. Put into the code, five of them were found by the quick tests and three were not:
+the sign of the pitch in the vertical beam, the late echo at a batch border, and a falling chirp. All eight are covered now. More may be left.
 
 ## Comparison with recordings
 

@@ -79,7 +79,7 @@ def write_xtf(path, image, track, sound_speed_m_s, frequency_khz, beam_deg=0.0, 
         for i in range(n):
             b = bytearray(size)
             struct.pack_into("<HBBHHHI", b, 0, 0xFACE, 0, 0, 2, 0, 0, size)
-            when = start + timedelta(seconds=float(t[i] - t[0]))
+            when = start + timedelta(seconds=float(t[i] - t[0]), microseconds=5000)     # cut to hundredths below: rounded
             struct.pack_into("<HBBBBBBH", b, 14, when.year, when.month, when.day, when.hour, when.minute, when.second,
                              when.microsecond // 10000, when.timetuple().tm_yday)
             struct.pack_into("<IIf", b, 24, i, i, sound_speed_m_s / 2)   # the format stores half the sound speed

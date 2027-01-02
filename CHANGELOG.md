@@ -13,10 +13,23 @@ Changed:
 - `Recording` takes 2 to 32 whole bits.
 - `first_return` is the nearest ground in the whole main lobe, no longer only on the middle ray, and a sample with echo always has a label.
 - Spreading follows r^-4 below 1 m too.
-- Water outside -2 to 30 degrees or salinity 30 to 40 gives a warning.
+- Water outside the range of the sound speed formula gives a warning: -2 to 30 degrees, salinity 30 to 40, down to 8000 m.
 - The signal grid changed, so a seed gives another speckle pattern for some combinations of pulse and sample interval.
+- `overlap_speckle` gives another speckle pattern for the same seed when the heading or the speed changes.
 
 Fixed:
+- Output samples lie in the middle of their range cell. Before, a tone burst came back one signal sample too near (a quarter of an output
+  sample or less) and a chirp up to an eighth.
+- `overlap_speckle`: a sonar that turns slowly kept its speckle from ping to ping, also without `in_ping`; a large turn between two pings
+  (4.8 degrees at 445 kHz) could bring the same speckle back; the kernel nearer than 2 m was too coarse; a change of speed moves the phase centre.
+- Movement within a ping with a horizontal beam of 40 degrees or more lost rays, and did not finish from about 42 degrees on.
+- Ground beyond the reach of single precision (508 m at 900 kHz) was marked as shadow.
+- A profile of your own with `snr_db` marked as unknown gave a picture without noise; now it asks for the value.
+- `from_profile(..., max_range_m=None)` works for an instrument with a fixed sample interval.
+- `randomized.draw` also records the corner frequency and the seed of the yaw.
+- `meta["signal_samples"]`: signal samples per range cell, needed to compare `noise_power` with `expected_power`.
+- XTF time stamps are rounded to hundredths of a second, no longer cut.
+- The ray warning of a moving near-field beam read the depth up to half a metre off in UTM coordinates.
 - A sonar pitched far over sloping ground: the search for the ground stopped too early (0.03 dB at 45 degrees, 0.85 dB at 65).
 - `overlap_speckle` with an antenna shorter than about 2 cm lost whole pings (NaN, or silence in the fast engine).
 - GeoTIFF maps in feet were read as metres. They are refused now.

@@ -91,7 +91,7 @@ class Receiver:
 class Recording:
     """sample_s=None: the sample interval follows from max_range_m and the sound speed (range-scaled recorders).
 
-    number_format: "float", "block" (integers with one binary scale per ping) or "uint" (truncated, clipped integers;
+    number_format: "float", "block" (integers with one binary scale per ping and side) or "uint" (truncated, clipped integers;
     uint_median sets the scale).
     """
     samples: int
@@ -187,6 +187,8 @@ def from_profile(profile, alternative=(), **changes) -> Instrument:
         wave = Chirp(f - b / 2, f + b / 2, t, w)
     else:
         wave = ToneBurst(f, t, given("window", "rect"))
+        if v.get("window") is None:
+            notes.append("window = rect (default: the pulse shape is not known)")
     if v.get("vertical_beam_deg") is None:
         notes.append("no vertical beam pattern (not known); echo below the vehicle is then too strong and too sharp")
     else:
@@ -194,7 +196,7 @@ def from_profile(profile, alternative=(), **changes) -> Instrument:
     notes.append("horizontal beam: unfocused line antenna without shading, its length from the beam width (assumed)")
     if v.get("tvg") is None:
         notes.append("tvg = none (not known)")
-    if "snr_db" not in v:
+    if "snr_db" not in changes and v.get("snr_db") is None:
         raise MissingValue(f"{p.name}: receiver noise not known. Give snr_db (None: no noise)"
                            + (" or accept the assumption with alternative=('snr_db',)" if "snr_db" in p.alternatives else ""))
     if v["snr_db"] is None:
@@ -202,7 +204,7 @@ def from_profile(profile, alternative=(), **changes) -> Instrument:
     if v.get("looks") is None:
         notes.append("looks = 1 (ideal single-look receiver)")
     dt = v.get("sample_us")
-    if dt is not None and "max_range_m" in changes:
+    if dt is not None and changes.get("max_range_m") is not None:
         raise ValueError(f"max_range_m does not fit a fixed sample interval ({dt:g} us): change samples, or give sample_us=None as well")
     rec = Recording(v["samples"], None if dt is None else dt * 1e-6, None if dt is not None else v["max_range_m"],
                     given("number_format", "float"), given("bits", 16))

@@ -47,10 +47,10 @@ class Scene:
             raise ValueError("sound_speed must be positive")
         for name, low, high in (("temperature_c", -5, 50), ("salinity", 0, 100), ("depth_m", 0, 11000), ("ph", 0, 14)):
             number(self.water, name, low, high)                   # here, because water.py is frozen with legacy_v4
-        t, s = self.water.temperature_c, self.water.salinity
-        if not (-2 <= t <= 30 and 30 <= s <= 40):
-            warnings.warn(f"water of {t:g} degrees and salinity {s:g} lies outside the range of the sound speed formula (-2 to 30 degrees, "
-                          "salinity 30 to 40); sound speed and absorption are extrapolated", stacklevel=3)
+        t, s, d = self.water.temperature_c, self.water.salinity, self.water.depth_m
+        if not (-2 <= t <= 30 and 30 <= s <= 40 and d <= 8000):
+            warnings.warn(f"water of {t:g} degrees, salinity {s:g} and {d:g} m depth lies outside the range of the sound speed formula "
+                          "(Mackenzie 1981: -2 to 30 degrees, salinity 30 to 40, down to 8000 m); it is extrapolated", stacklevel=3)
 
     def speed(self):
         return self.water.sound_speed() if self.sound_speed is None else self.sound_speed

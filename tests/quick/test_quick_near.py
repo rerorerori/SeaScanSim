@@ -57,7 +57,7 @@ def test_snr_means_the_echo_of_the_beam_in_use(engine, near):
     r, cell = im.slant_range[k], im.slant_range[1] - im.slant_range[0]
     cos = 8.0 / r                                                 # Lambert: cos^2; length of ground per cell: cell / sin
     angle = 10 * np.log10(cos**2 / math.sqrt(1 - cos**2) / (0.5 * 2**0.5))
-    ov = ss.physics.signal_samples(max(1, math.ceil(cell / (C * 5e-5 / 2 / 1.5))))
+    ov = ss.physics.signal_samples(max(1, math.ceil(cell / (C * 5e-5 / 2 / 1.5))), ss.waveform.ToneBurst(F, 5e-5))
     snr = 10 * np.log10(im.expected_power[0, 1, k] / ov / im.meta["noise_power"])
     assert abs(snr - angle - 20.0) < 0.1
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import torch
 
 COMP_SPECKLE = 101
 COMP_NOISE = 202
@@ -35,6 +36,17 @@ def draw_complex_gaussian_pings(
         g = rng.standard_normal((n_samples, 2)) * inv_s2
         out[i] = (g[:, 0] + 1j * g[:, 1]).astype(dtype)
     return out
+
+
+def draw_on_device(seed, pings, side, look, n_samples, component, dev, dtype):
+    """The same keys with the generator of the device: faster, other numbers."""
+    out = torch.empty((len(pings), n_samples, 2), device=dev, dtype=dtype)
+    gen = torch.Generator(device=dev)
+    for i, ping in enumerate(pings):
+        key = np.random.SeedSequence([int(seed), int(component), int(side), int(look), int(ping)])
+        gen.manual_seed(int(key.generate_state(1, np.uint64)[0] >> np.uint64(1)))
+        out[i].normal_(generator=gen)
+    return torch.view_as_complex(out * 0.5**0.5)
 
 
 def draw_ping_gain_db(

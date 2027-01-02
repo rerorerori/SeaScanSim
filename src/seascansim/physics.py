@@ -78,15 +78,28 @@ def patch_shares(r_cells, extent, counted):
         yield cell, ((torch.minimum(lo + extent, cell + 1.0) - torch.maximum(lo, cell.double())).clamp(min=0) / extent).float()
 
 
-def signal_samples(sub):
-    """Signal samples per output sample: a multiple of the energy cells, so that every cell hands on exactly its own energy."""
-    return sub * math.ceil(OVER / sub)
+def signal_samples(sub, waveform=None):
+    """Signal samples per output sample: a multiple of the energy cells, so that every cell hands on exactly its own energy.
+    Even for a tone burst, see output_grid."""
+    ov = sub * math.ceil(OVER / sub)
+    return 2 * ov if ov % 2 and waveform is not None and not hasattr(waveform, "f0_hz") else ov
 
 
-def ray_width(u, reach, st, ct, ahead, z, r, rise, tan_or_sin):
+def output_grid(ov, waveform, spec):
+    """First signal sample to hand out, and the spectrum of the pulse, so that outputs lie in the middle of their range cell.
+
+    Signal sample i holds the energy of the ground from i to i + 1. Step n of a tone burst covers the delays n to n + 1, so output i is
+    the signal at i + 1: with an even number the middle, ov / 2, is met exactly. A compressed chirp is centred on delay 0, so output i
+    lies at i + 1/2: exact for an odd number; for an even one the pulse, which is band limited, is delayed by half a sample."""
+    if not hasattr(waveform, "f0_hz"):
+        return ov // 2 - 1, spec
+    return ov // 2, spec if ov % 2 else spec * np.exp(-1j * np.pi * np.fft.fftfreq(len(spec)))
+
+
+def ray_width(u, reach, st, ct, ahead, z, r, rise, sin_theta):
     """Ground covered along the track per unit of u (half beams). The ray meets the ground at a = (z sin(pitch) + u reach) / cos(pitch),
-    with reach = r tan_or_sin + margin; both z and r change with a where the ground rises (rise: slope along the track)."""
-    return reach / (ct + rise * st - u * tan_or_sin * (ahead - z * rise) / r).clamp(min=0.05)
+    with reach = r sin_theta + margin; both z and r change with a where the ground rises (rise: slope along the track)."""
+    return reach / (ct + rise * st - u * sin_theta * (ahead - z * rise) / r).clamp(min=0.05)
 
 
 def rays_needed(range_m, length, lam, broad=1.0):
@@ -417,7 +430,7 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
 
     normalize=True divides by the rms of this line, so levels compare only within the line. False keeps one scale for all
     scenes and settings of an instrument: amplitude 1 is the echo of flat 0 dB ground at 45 degrees and range
-    receiver.snr_range_m, without absorption. soft_labels=True adds class_share and visible_share to the image.
+    receiver.snr_range_m, without absorption and without the loss of the scattering law at 45 degrees (3 dB for exponent 2). soft_labels=True adds class_share and visible_share to the image.
     class_share is a share of echo power, not of area, and counts every ray as one class (error up to half a ray at a border).
     """
     c, n, dev = scene.speed(), len(track), torch.device(device)
@@ -450,7 +463,7 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
     margin = 0.75 * length if near else 0.0
     if near and move is not None:
         good = rays_reach_from(rays, length, lam, broad)
-        lowest = float((torch.tensor(track.z, device=dev) - ground.base(*(torch.tensor(q, device=dev, dtype=torch.float32)[:, None]
+        lowest = float((torch.tensor(track.z, device=dev) - ground.base(*(torch.tensor(q, device=dev, dtype=torch.float64)[:, None]
                                                                           for q in (track.x, track.y)))[:, 0]).min())
         if rays < 21 or good > max(lowest, 0.3):
             warnings.warn(f"{rays} rays may undersample the near-field beam of a moving sonar nearer than {good:.0f} m: too few rays make "
@@ -460,12 +473,12 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
         raise ValueError(WIDE_BEAM)
     u = torch.tensor(numerics.u(), device=dev)
     if numerics.sub > 1:
-        ground.mark_borders(de + 2 / rays * (far * (math.tan(theta) if near or move is not None else math.sin(theta)) + margin))
+        ground.mark_borders(de + 2 / rays * (far * math.sin(theta) + margin))
     alpha = scene.water.absorption(f / 1e3)
     table = one = None
     if near or move is not None:
         nodes = np.geomspace(0.3, 2 * far, 400)
-        half = nodes * math.tan(theta) + margin
+        half = nodes * math.sin(theta) + margin
         if move is None:
             table = _two_way_table(lam, nodes, half, numerics.u(), length, experimental.taper, dev)
         else:
@@ -481,6 +494,7 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
     sight = np.full((n, len(sides), ns), np.nan, np.float32) if soft_labels else None
     gx, gy = np.full((n, len(sides), ns), np.nan), np.full((n, len(sides), ns), np.nan)
     first, alt = np.full((n, len(sides)), np.nan), np.empty(n)
+    head = np.unwrap(np.radians(track.heading))
     poses, lost = np.empty((6, n)) if move is not None else None, 0
     for k, sg in enumerate(sides):
         carry = torch.zeros(1, ne, device=dev)
@@ -491,6 +505,9 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
             shift = None
             if move is not None:
                 h, th, ro, xyz, shift, shift_b[s, k], turn_b[s, k] = _poses(move, track, s, sg, yy, edges, c, dev, ground, xyz, ls)
+            elif experimental.overlap_speckle:
+                rb, high = _bin_range(edges), (xyz[2] - ground.base(xyz[0], xyz[1]).double()).cpu().numpy()
+                turn_b[s, k] = _turn(sg, head[s][:, None], np.radians(track.pitch[s])[:, None], high, rb)
             sh, ch, st, ct, sr, cr = (g(a) for a in (h, th, ro) for g in (torch.sin, torch.cos))
             # lever arm: roll, then pitch, then heading
             right, down = ls * cr - ld * sr, ls * sr + ld * cr
@@ -505,14 +522,14 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
                 poses[:, s] = pose_row(px, py, pz, h, th, ro)
             m, px0, py0 = len(px), px[:, :1], py[:, :1]
             e_all = torch.zeros(m, ne, device=dev)
-            by_class = torch.zeros(len(CLASSES), m, ns, device=dev)
+            by_class = torch.zeros(len(CLASSES), m, ns, device=dev, dtype=torch.float64)    # far echoes underflow in float32
             sx, sy = torch.zeros(m, ns, device=dev, dtype=torch.float64), torch.zeros(m, ns, device=dev, dtype=torch.float64)
             seen = torch.zeros(m, ns, device=dev)
             nearest = torch.full((m,), float("inf"), device=dev, dtype=torch.float64)
             area = torch.zeros(2, m, ns, device=dev) if soft_labels else None
             for q in range(rays):
                 a, z, x_, y_, left = on_ground(ground.base, (pz - under).expand(m, len(yy)), px, py, pz, yy, sg, sh, ch, st, ct,
-                                               u[q], math.tan(theta) if wide else math.sin(theta), margin)
+                                               u[q], math.sin(theta), margin)
                 lost += int(left.sum())
                 lab = w.label(x_, y_)
                 d = 0.1                                           # along-track slope from a second line of ground points
@@ -535,27 +552,27 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
                 else:
                     v = (torch.searchsorted(nodes_t, torch.log(r).contiguous()) - 1).clamp(0, len(nodes_t) - 2)
                     t = ((torch.log(r) - nodes_t[v]) / (nodes_t[v + 1] - nodes_t[v])).clamp(0, 1)
-                    span = r * math.tan(theta) + margin
+                    span = r * math.sin(theta) + margin
                     if one is None:
                         pattern = table[v, q] * (1 - t) + table[v + 1, q] * t
                     else:                                         # transmitted and received with different poses
                         o = shift / 2 / span
                         pattern = _look_up(one, v, t, u[q] + o) * _look_up(one, v, t, u[q] - o)
-                    width = 2 / rays * ray_width(u[q], span, st, ct, a, z, r, rise, math.tan(theta))
+                    width = 2 / rays * ray_width(u[q], span, st, ct, a, z, r, rise, math.sin(theta))
                 loss = -40 * torch.log10(r) - 2 * alpha * r + ins.beam.vertical_db(down_deg)
                 level = ground.mean_power(x_, y_, lab, numerics.sub, width, de, sh, ch, sg)
                 e = (level * cosi**scene.scattering.exponent * stretch * de * width * pattern
-                     * 10 ** (loss / 10) * visible).float()
+                     * 10 ** (loss / 10) * visible)
                 for cell, part in patch_shares(r / de, (yy - z * zr + a * ar).abs() / r, visible | (z > 0) if soft_labels else visible):
                     ok = (cell < ne) & (part > 0)
-                    e_all.scatter_add_(1, cell.clamp(max=ne - 1), e * part * ok)
+                    e_all.scatter_add_(1, cell.clamp(max=ne - 1), (e * part * ok).float())
                     out = cell // sub
                     ok = ok & (out < ns)
                     out, ep = out.clamp(max=ns - 1), e * part * ok
                     for ci, cv in enumerate(CLASSES):
                         by_class[ci].scatter_add_(1, out, ep * (lab == cv))
-                    sx.scatter_add_(1, out, ep.double() * (x_ - px0))
-                    sy.scatter_add_(1, out, ep.double() * (y_ - py0))
+                    sx.scatter_add_(1, out, ep * (x_ - px0))
+                    sy.scatter_add_(1, out, ep * (y_ - py0))
                     seen.scatter_add_(1, out, (visible & ok).float())
                     if soft_labels:
                         g = (stretch * width).float() * part * ok * (z > 0)
@@ -571,7 +588,7 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
             label[s, k] = torch.where(lit, best, torch.full_like(best, UNKNOWN)).cpu().numpy()
             shadow[s, k] = (~lit & ~water).cpu().numpy()
             if soft_labels:
-                share[s, k] = torch.where(lit, by_class / tot.clamp(min=1e-45), torch.zeros_like(tot)).permute(1, 2, 0).cpu().numpy()
+                share[s, k] = torch.where(lit, by_class / tot.clamp(min=1e-300), torch.zeros_like(tot)).permute(1, 2, 0).cpu().numpy()
                 sight[s, k] = torch.where(area[0] > 0, area[1] / area[0], torch.full_like(tot, float("nan"))).cpu().numpy()
             nan = torch.full_like(sx, float("nan"))
             gx[s, k] = torch.where(lit, sx / tot + px0, nan).cpu().numpy()
@@ -590,9 +607,10 @@ def render(scene: Scene, track: Trajectory, ins: Instrument, seed=0, terrain_see
     warn_lost(lost, n * len(sides) * rays * len(yy))
     speckle = None
     if experimental.overlap_speckle:
-        along = np.r_[0.0, np.cumsum(np.hypot(np.diff(track.x), np.diff(track.y)))]
+        along = phase_centres(track, move, edges, c)
+        step_m = aperture.Speckle.step_for(length, lam, turn_range(track, move, edges, c, length))
         speckle = lambda k, look: aperture.Speckle(along, edges, shift_b[:, k], turn_b[:, k], lam, length, experimental.taper,
-                                                   [seed, 7, k, look])
+                                                   [seed, 7, k, look], step_m)
     im = _receive(scene, ins, track, seed, power, parts, experimental, c, dt, sub, alpha, lam, sides,
                   float(ground.power[SEDIMENT]), numerics, speckle, edges, normalize)
     im.meta["numerics"] = (numerics.rays, numerics.sub)
@@ -669,12 +687,45 @@ def _poses(move, track, s, sg, yy, edges, c, dev, ground, xyz, starboard=0.0):
     mid = t0 + np.hypot(dist, high) / c
     put = lambda v: torch.tensor(v, device=dev, dtype=torch.float64)
     pose = [put(angle(a, mid)) for a in ("yaw", "pitch", "roll")]
-    rb = np.sqrt(np.maximum(edges[:-1], 0.3) * edges[1:])[None]
+    rb = _bin_range(edges)
     db = np.sqrt(np.maximum(rb**2 - high**2, 0))
     tb = t0 + rb / c
-    # only the fast angles: a steady drift angle does not change the speckle correlation
-    turn = -sg * move.fast("yaw", tb) * db / rb + move.fast("pitch", tb) * np.minimum(high / rb, 1)
+    turn = _turn(sg, angle("yaw", tb), angle("pitch", tb), high, rb)
     return *pose, [put(v) for v in place(mid)], put(moved(dist)), moved(db), turn
+
+
+def _bin_range(edges):
+    """Middle of the range bins of the speckle kernel, as a row."""
+    return np.sqrt(np.maximum(edges[:-1], 0.3) * edges[1:])[None]
+
+
+def _turn(sg, yaw, pitch, high, rb):
+    """Direction of the beam along the track at range rb on even ground. Only differences between pings matter for the speckle."""
+    return -sg * yaw * np.sqrt(np.maximum(rb**2 - high**2, 0)) / rb + pitch * np.minimum(high / rb, 1)
+
+
+def phase_centres(track, move, edges, c, first=0.0):
+    """Distance along the track, pings x range bins, of the point half way between transmission and reception. first: of ping 0."""
+    along = first + np.r_[0.0, np.cumsum(np.hypot(np.diff(track.x), np.diff(track.y)))]
+    rb = _bin_range(edges)
+    if move is None or not move.advance:
+        return along[:, None] + 0 * rb
+    return _at(track.t[:, None] + rb / c, track.t, along)
+
+
+def turn_range(track, move, edges, c, length):
+    """Largest turn (rad) between two pings that can share scatterers, an upper limit: heading and pitch changes are added up."""
+    along = np.r_[0.0, np.cumsum(np.hypot(np.diff(track.x), np.diff(track.y)))]
+    start = np.r_[0, np.flatnonzero(np.diff(np.floor(along / length))) + 1]
+    t = track.t[:, None] + (0 if move is None else _bin_range(edges) / c)
+    total = 0.0
+    for name, v in (("yaw", np.unwrap(np.radians(track.heading))), ("pitch", np.radians(track.pitch))):
+        v = v[:, None] + 0 * t if move is None else _at(t, track.t, v) + move.fast(name, t)
+        low, high = np.minimum.reduceat(v.min(1), start), np.maximum.reduceat(v.max(1), start)
+        if len(start) > 1:                                        # pings nearer than the antenna length: same or next stretch
+            low, high = np.minimum(low[:-1], low[1:]), np.maximum(high[:-1], high[1:])
+        total = total + float((high - low).max())
+    return total
 
 
 def _along(v, de):
@@ -692,7 +743,7 @@ def _reference_power(ins, scene, c, lam, r, cell_m, sand, u, ideal=False):
     width = np.mean(ins.beam.horizontal_power(u * sin_t, lam)) * 2 * sin_t * r
     if ins.beam.has_near_field(lam):
         length = ins.beam.aperture(lam)
-        half = r * math.tan(math.asin(sin_t)) + 0.75 * length
+        half = r * sin_t + 0.75 * length
         width = np.mean(_two_way(lam, (r,), (half,), len(u), length, "uniform")) * 2 * half
     a = 0.0 if ideal else scene.water.absorption(ins.waveform.center_hz / 1e3)
     return sand * 0.5 ** (0.0 if ideal else scene.scattering.exponent / 2) * width * cell_m * 2**0.5 * r**-4.0 * 10 ** (-2 * a * r / 10)
@@ -713,7 +764,7 @@ def _noise_power(ins, scene, c, lam, cell_m, sand, u):
 def _receive(scene, ins, track, seed, power, parts, exp, c, dt, sub, alpha, lam, sides, sand=1.0, numerics=Numerics(),
              speckle=None, edges=None, normalize=True):
     n, ns = power.shape[0], power.shape[2] // sub
-    ov, rng = signal_samples(sub), np.random.default_rng(seed)
+    ov, rng = signal_samples(sub, ins.waveform), np.random.default_rng(seed)
     fs = ov / dt
     delay, p = ins.waveform.response(fs)
     h = ins.waveform.receive_filter(fs)
@@ -722,6 +773,7 @@ def _receive(scene, ins, track, seed, power, parts, exp, c, dt, sub, alpha, lam,
     m = 1 << int(math.ceil(math.log2(ns * ov + 2 * pad)))
     spec, noise_spec = np.fft.fft(p, m), np.fft.fft(h, m)
     lead = int(round(-delay[0] * fs))
+    first, spec = output_grid(ov, ins.waveform, spec)             # output samples sit in the middle of their cell
     fine = np.arange(ns * ov) * sub // ov                         # energy cell of each signal sample
     share = sub / ov
     sigma2 = _noise_power(ins, scene, c, lam, c * dt / 2 / ov, sand, numerics.u())
@@ -733,7 +785,6 @@ def _receive(scene, ins, track, seed, power, parts, exp, c, dt, sub, alpha, lam,
     if exp.ping_gain_db is not None:
         both, opposite = exp.ping_gain_db
         gain = both * rng.standard_normal((n, 1)) + opposite * rng.standard_normal((n, 1)) * np.array(sides)[None]
-    first = int(ov / 2)                                           # output samples sit in the middle of their cell
     noise_rng = np.random.default_rng([seed, 11])                 # own stream: the noise level does not change the speckle
     white = lambda shape: (noise_rng.standard_normal(shape) + 1j * noise_rng.standard_normal(shape)) / 2**0.5
     clean = np.empty(amp.shape, np.float32)                       # power before noise and gain
@@ -766,6 +817,6 @@ def _receive(scene, ins, track, seed, power, parts, exp, c, dt, sub, alpha, lam,
     amp = amp / scale
     mean = power.reshape(n, len(sides), ns, sub).sum(-1)
     meta = dict(instrument=ins.name, lever_m=tuple(ins.lever_m), assumptions=ins.assumptions, experimental=exp.used(), sound_speed=c,
-                noise_power=sigma2, clean_power=clean, tvg_db=tvg,
+                noise_power=sigma2, signal_samples=ov, clean_power=clean, tvg_db=tvg,
                 sample_m=c * dt / 2, frequency_khz=ins.waveform.center_hz / 1e3, seed=seed, normalized=bool(normalize), scale=float(scale))
     return Image(ins.recording.store(amp, fixed=not normalize), slant_range=r, expected_power=mean, meta=meta, **parts)

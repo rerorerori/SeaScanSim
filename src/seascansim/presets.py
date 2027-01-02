@@ -24,7 +24,9 @@ def narrow_yaw(duration_s, rms_deg, centre_hz, half_band_hz, seed=0):
 def calibrated(duration_s, max_range_m=100.0, seed=0, motion=True, **kw) -> tuple[Simulator, Scattering]:
     """Simulator and scattering law. duration_s: first ping to last reception. Valid for sand, rock and mud at 445 kHz,
     75 or 100 m range, about 8 to 13 m above the bottom; not tested elsewhere.
-    The values were fitted with Seabed(map_detail="replace"); use that seabed to repeat them."""
+    The values were fitted with Seabed(map_detail="replace"); use that seabed to repeat them.
+    They were also fitted with 25 rays, for which the engine gives a warning. On flat ground, 8 and 13 m below the sonar, the echo differs
+    from that with enough rays by less than 0.05 dB (rms); rough ground was not compared."""
     k = KLEIN
     move = InPing(True, True, True, *narrow_yaw(duration_s, k["yaw_rms_deg"], k["yaw_hz"], k["yaw_half_band_hz"], seed)) if motion else None
     exp = Experimental(near_field_beam=True, antenna_m=k["antenna_m"], overlap_speckle=True, in_ping=move)

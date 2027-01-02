@@ -25,6 +25,7 @@ class AcceleratedOverlapSpeckle:
         position: Optional[np.ndarray] = None,
         shift: Optional[np.ndarray] = None,
         turn: Optional[np.ndarray] = None,
+        step: Optional[float] = None,
     ):
         self.ss = ss_mod
         self.dev = torch.device(device)
@@ -33,7 +34,8 @@ class AcceleratedOverlapSpeckle:
         self.k = 4.0 * math.pi / self.wavelength
         self.length = float(length)
         self.taper = str(taper)
-        self.STEP = ss_mod.aperture.Speckle.step_for(self.length)
+        self.STEP = step or ss_mod.aperture.Speckle.step_for(
+            self.length, self.wavelength, 0.0 if turn is None else float(np.ptp(turn, axis=0).max()))
         self.seed = seed
         self.j = np.arange(-int(self.length / 2.0 / self.STEP) - 1, int(self.length / 2.0 / self.STEP) + 2)
         self.K_len = len(self.j)
@@ -43,7 +45,7 @@ class AcceleratedOverlapSpeckle:
         self._rng = np.random.default_rng(self.seed)
         self._lo: Optional[int] = None
         self._rows: Optional[torch.Tensor] = None
-        self._last_x: Optional[float] = None
+        self._last_x: Optional[np.ndarray] = None
 
         # On-demand quantized kernel cache: (bin_idx, round(shift/0.01)) -> (mg, w)
         self._kernel_cache: dict[tuple[int, int], tuple[np.ndarray, np.ndarray]] = {}
@@ -80,15 +82,17 @@ class AcceleratedOverlapSpeckle:
         Advance persistent scatterer grid by a chunk of pings (m_c >= 1).
         Guarantees exact continuity across arbitrary chunk sizes & checkpoint/resume!
         """
-        x_c = np.asarray(along_chunk, dtype=np.float64)
+        x_c = np.asarray(along_chunk, dtype=np.float64)           # pings, or pings x range bins
+        if x_c.ndim == 1:
+            x_c = x_c[:, None] + np.zeros(len(self.mid))
         sh_c = np.asarray(shift_chunk, dtype=np.float64)
         tu_c = np.asarray(turn_chunk, dtype=np.float64)
         m_c = len(x_c)
-        if m_c > 1 and not np.all(np.diff(x_c) >= -1e-12):
+        if m_c > 1 and not np.all(np.diff(x_c, axis=0) >= -1e-9):
             raise ValueError("pings must advance along the track")
-        if self._last_x is not None and x_c[0] < self._last_x - 1e-12:
+        if self._last_x is not None and (x_c[0] < self._last_x - 1e-9).any():
             raise ValueError("streaming pings must advance monotonically along the track")
-        self._last_x = float(x_c[-1])
+        self._last_x = x_c[-1].copy()
 
         origin = np.round(x_c / self.STEP).astype(int)
         n_cells = len(cells)
@@ -114,9 +118,6 @@ class AcceleratedOverlapSpeckle:
             new_r = torch.from_numpy(g[..., 0] + 1j * g[..., 1]).to(self.dev)
             self._rows = torch.cat([self._rows, new_r], dim=0)
 
-        m_pos = self.j[None, :] * self.STEP + (origin * self.STEP - x_c)[:, None]
-        a_off = origin + int(self.j[0]) - self._lo
-        idx_rows = torch.tensor(a_off[:, None] + np.arange(self.K_len)[None, :], dtype=torch.long, device=self.dev)
         starts = np.searchsorted(cells, np.arange(len(self.edges)))
         out = torch.empty((m_c, n_cells), dtype=torch.complex64, device=self.dev)
 
@@ -124,6 +125,9 @@ class AcceleratedOverlapSpeckle:
             c0, c1 = int(starts[b]), int(starts[b + 1])
             if c0 == c1:
                 continue
+            m_pos = self.j[None, :] * self.STEP + (origin[:, b] * self.STEP - x_c[:, b])[:, None]
+            a_off = origin[:, b] + int(self.j[0]) - self._lo
+            idx_rows = torch.tensor(a_off[:, None] + np.arange(self.K_len)[None, :], dtype=torch.long, device=self.dev)
             K_mat = np.empty((m_c, self.K_len), dtype=np.complex64)
             if use_batch_grid and self._batch_grid is not None:
                 grid, tab = self._batch_grid[b]
